@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -38,8 +40,16 @@ func exitf(code int, format string, args ...any) error {
 	return &ExitError{Code: code, Err: fmt.Errorf(format, args...)}
 }
 
-// Execute runs offchat with args and returns the process exit status.
-func Execute(version string, args []string, stderr io.Writer) int {
+// AskpassName is the name under which offchat behaves as `offchat askpass`, for SUDO_ASKPASS and
+// SSH_ASKPASS, which take a program path without arguments.
+const AskpassName = "offchat-askpass"
+
+// Execute runs offchat with args (without the program name) and returns the process exit status.
+// argv0 is the name it was started under.
+func Execute(version, argv0 string, args []string, stderr io.Writer) int {
+	if name := strings.TrimSuffix(filepath.Base(argv0), ".exe"); name == AskpassName {
+		args = append([]string{"askpass", "--"}, args...)
+	}
 	root := newRoot(version)
 	root.SetArgs(args)
 	root.SetErr(stderr)
@@ -74,7 +84,7 @@ phone through a tunnel, or on a self-hosted offchat server.`,
 		SilenceErrors: true,
 	}
 	root.SetVersionTemplate("offchat {{.Version}}\n")
-	root.AddCommand(newAskCmd(), newAnswerCmd())
+	root.AddCommand(newAskCmd(), newAnswerCmd(), newAskpassCmd())
 	return root
 }
 

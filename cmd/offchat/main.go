@@ -11,5 +11,5 @@ import (
 var version = "dev"
 
 func main() {
-	os.Exit(cli.Execute(version, os.Args[1:], os.Stderr))
+	os.Exit(cli.Execute(version, os.Args[0], os.Args[1:], os.Stderr))
 }
