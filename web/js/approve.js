@@ -56,7 +56,7 @@ function showSecret(req) {
   $('#r-account').textContent = req.item?.account || 'Not set';
 }
 
-function showAsk(req) {
+function showAsk(req, state) {
   document.title = 'Answer request | offchat';
   $('#r-lede').textContent = 'A request for a one-time value';
   $('#r-secret').textContent = req.name;
@@ -66,7 +66,8 @@ function showAsk(req) {
   $('#r-command-caption').textContent = 'your answer goes to one run of this command';
   $('#r-guidance').textContent = 'Answer only if you expected this question. Nothing is stored: the value is '
     + 'encrypted on this device for this command only.';
-  $('#b-approve').textContent = 'Send with passkey';
+  // Without a server there is no passkey: the access token in the link is what lets this page answer.
+  $('#b-approve').textContent = state.mode === 'direct' ? 'Send' : 'Send with passkey';
   const answer = $('#answer');
   if (req.input === 'digits') {
     answer.inputMode = 'numeric';
@@ -115,7 +116,7 @@ async function main() {
   const ask = req.kind === 'ask';
   $('#manage-link').hidden = state.mode === 'direct'; // offchat ask: nothing to manage
   const name = ask ? req.name : req.secret;
-  if (ask) showAsk(req); else showSecret(req);
+  if (ask) showAsk(req, state); else showSecret(req);
   $('#r-command').textContent = req.command;
 
   if (req.status !== 'pending') {
@@ -260,7 +261,7 @@ async function main() {
   };
 
   $('#b-approve').addEventListener('click', () => busy(buttons, async () => {
-    setStatus(statusBox, 'Waiting for your passkey…');
+    setStatus(statusBox, state.mode === 'direct' ? 'Sending…' : 'Waiting for your passkey…');
     try {
       close(...await (ask ? approveAsk() : approveSecret()));
     } catch (e) {

@@ -4,6 +4,9 @@ version: 2
 
 project_name: offchat
 
+snapshot:
+  version_template: 0.0.0-dev # fixed, so CI can test install.sh against a snapshot
+
 builds:
   - id: offchat
     main: ./cmd/offchat

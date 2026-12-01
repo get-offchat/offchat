@@ -3,9 +3,11 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -60,6 +62,45 @@ Every option can also come from the environment (in brackets), which suits conta
 	f.IntVar(&cfg.ApproverPort, "approver-port", 8740, "port of the approver door (approval page)")
 	f.IntVar(&cfg.RequesterPort, "requester-port", 8741, "port of the requester door (offchat clients)")
 	f.BoolVar(&dev, "dev", false, "development: origin http://localhost:8740, data in ./data, print the setup code and token")
+	cmd.AddCommand(newServerShowCmd())
+	return cmd
+}
+
+// newServerShowCmd prints the setup code and the requester token from the data directory, for images
+// without a shell: docker compose exec offchat offchat server show
+func newServerShowCmd() *cobra.Command {
+	var dataDir string
+	cmd := &cobra.Command{
+		Use:   "show",
+		Short: "print the one-time setup code (until setup) and the requester token from the data directory",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if dataDir == "" {
+				return exitf(ExitUsage, "--data-dir is required [OFFCHAT_DATA_DIR]")
+			}
+			out := cmd.OutOrStdout()
+			code, err := os.ReadFile(filepath.Join(dataDir, "setup-code")) //nolint:gosec // the operator's data directory
+			switch {
+			case err == nil:
+				fmt.Fprintf(out, "setup code:      %s\n", strings.TrimSpace(string(code)))
+			case errors.Is(err, os.ErrNotExist):
+				fmt.Fprintln(out, "setup code:      none (the vault is set up, or the server has not started yet)")
+			default:
+				return exitf(ExitFailure, "%w", err)
+			}
+			token, err := os.ReadFile(filepath.Join(dataDir, "requester-token")) //nolint:gosec // the operator's data directory
+			switch {
+			case err == nil:
+				fmt.Fprintf(out, "requester token: %s\n", strings.TrimSpace(string(token)))
+			case errors.Is(err, os.ErrNotExist):
+				fmt.Fprintln(out, "requester token: none in the data directory (configured, or turned off)")
+			default:
+				return exitf(ExitFailure, "%w", err)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&dataDir, "data-dir", os.Getenv("OFFCHAT_DATA_DIR"), "the server's data directory [OFFCHAT_DATA_DIR]")
 	return cmd
 }
 
