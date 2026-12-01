@@ -1,0 +1,12 @@
+{
+  "name": "offchat-e2e",
+  "private": true,
+  "description": "Browser end-to-end tests for offchat (see README.md)",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}

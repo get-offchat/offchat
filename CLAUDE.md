@@ -29,7 +29,7 @@ Packages under `internal/` are not a public API. Keep `cmd/offchat` thin.
 make check        # golangci-lint (with gofmt/goimports) + go test -race + web tests
 make build        # bin/offchat
 make vectors      # regenerate protocol/vectors after a change to the byte-level rules
-make e2e          # browser end-to-end tests (needs Chromium; see e2e/README.md)
+make e2e          # browser end-to-end tests with Playwright (first time: cd e2e && npx playwright install chromium)
 ```
 
 Run `make check` before every commit. CI runs the same targets.

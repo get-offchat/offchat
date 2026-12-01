@@ -18,6 +18,6 @@ vectors:
 	go run ./internal/protocol/vectorsgen -out protocol/vectors
 
 e2e:
-	go test -tags e2e -count=1 ./e2e/...
+	cd e2e && npm ci --no-fund --no-audit && npx playwright test
 
 check: lint test
