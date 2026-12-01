@@ -1,0 +1,63 @@
+# Release builds: `goreleaser release` from .github/workflows/release.yml on a tag vX.Y.Z.
+# Locally: goreleaser release --snapshot --clean
+version: 2
+
+project_name: offchat
+
+builds:
+  - id: offchat
+    main: ./cmd/offchat
+    binary: offchat
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, README.md]
+
+checksum:
+  name_template: "{{ .ProjectName }}_{{ .Version }}_checksums.txt"
+  algorithm: sha256
+
+changelog:
+  disable: true # the release notes come from CHANGELOG.md
+
+release:
+  github:
+    owner: get-offchat
+    name: offchat
+
+homebrew_casks:
+  - name: offchat
+    repository:
+      owner: get-offchat
+      name: homebrew-tap
+      git:
+        url: "git@github.com:get-offchat/homebrew-tap.git"
+        private_key: "{{ .Env.HOMEBREW_TAP_DEPLOY_KEY }}"
+    commit_author:
+      name: offchat-release
+      email: offchat-release@users.noreply.github.com
+    homepage: https://github.com/get-offchat/offchat
+    description: askpass for AI agents - give a command a secret without putting it in the chat
+    license: MIT
+    binaries: [offchat]
+    # sudo and ssh take an askpass program without arguments; offchat runs as `offchat askpass` under
+    # this name.
+    custom_block: |
+      binary "offchat", target: "offchat-askpass"
+    hooks:
+      post:
+        # The binary is not notarized yet; without this macOS refuses to run a downloaded cask binary.
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/offchat"]
+          end

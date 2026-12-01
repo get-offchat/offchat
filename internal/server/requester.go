@@ -17,12 +17,16 @@ import (
 
 var loopbackHosts = []string{"127.0.0.1", "localhost", "::1"}
 
-func (a *App) requesterHandler() http.Handler {
-	routes := []route{
+func (a *App) requesterRoutes() []route {
+	return []route{
 		{http.MethodGet, exact(`/secrets`), a.listSecrets},
 		{http.MethodPost, exact(`/requests`), a.createRequest},
 		{http.MethodGet, exact(`/requests/([^/]+)`), a.collect},
 	}
+}
+
+func (a *App) requesterHandler() http.Handler {
+	routes := a.requesterRoutes()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		securityHeaders(w.Header())
 		if err := a.checkRequester(r); err != nil {

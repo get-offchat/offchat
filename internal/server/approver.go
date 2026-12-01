@@ -28,8 +28,8 @@ const (
 	maxLabel             = 64
 )
 
-func (a *App) approverHandler() http.Handler {
-	routes := []route{
+func (a *App) approverRoutes() []route {
+	return []route{
 		{http.MethodGet, exact(`/api/state`), a.state},
 		{http.MethodPost, exact(`/api/nonce`), a.nonce},
 		{http.MethodPost, exact(`/api/setup`), a.setup},
@@ -44,6 +44,10 @@ func (a *App) approverHandler() http.Handler {
 		{http.MethodPost, exact(`/api/policies/delete`), a.deletePolicy},
 		{http.MethodGet, exact(`/(.*)`), a.static},
 	}
+}
+
+func (a *App) approverHandler() http.Handler {
+	routes := a.approverRoutes()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		securityHeaders(w.Header())
 		// CSRF defence in depth. The passkey signature is the real gate for changes.

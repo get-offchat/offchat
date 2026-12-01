@@ -1,0 +1,58 @@
+# The offchat server with Docker Compose. Settings come from the environment or a .env file next to this
+# file (Compose reads it), for example:
+#
+#   OFFCHAT_ORIGIN=https://vault.example.com     # where the approval page is served (default http://localhost:8740)
+#
+#   docker compose up -d                         # file storage in the "offchat" volume
+#   docker compose --profile postgres up -d      # with OFFCHAT_STORAGE=postgresql://offchat:${POSTGRES_PASSWORD}@postgres/offchat
+#   docker compose --profile mongodb up -d       # with OFFCHAT_STORAGE=mongodb://mongodb/offchat
+#
+# Both doors are published on 127.0.0.1 only. Put an HTTPS reverse proxy in front of 8740 for phones; if
+# offchat clients run on other machines, publish 8741 on a private address (OFFCHAT_REQUESTER_PUBLISH)
+# and list the host name they use in OFFCHAT_REQUESTER_HOSTS. See docs/server.md.
+
+services:
+  offchat:
+    # Builds from source by default. To use the released image instead:
+    #   OFFCHAT_IMAGE=ghcr.io/get-offchat/offchat:0.1 docker compose up -d --no-build
+    image: ${OFFCHAT_IMAGE:-offchat:local}
+    build: .
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      OFFCHAT_ORIGIN: ${OFFCHAT_ORIGIN:-http://localhost:8740}
+      OFFCHAT_STORAGE: ${OFFCHAT_STORAGE:-}
+      OFFCHAT_REQUESTER_HOSTS: ${OFFCHAT_REQUESTER_HOSTS:-}
+      # Empty: a token is generated into /data/requester-token. Set it to supply your own (32+ characters).
+      OFFCHAT_REQUESTER_TOKEN: ${OFFCHAT_REQUESTER_TOKEN:-}
+      OFFCHAT_REQUESTER_AUTH: ${OFFCHAT_REQUESTER_AUTH:-}
+    ports:
+      - "${OFFCHAT_APPROVER_PUBLISH:-127.0.0.1}:8740:8740"
+      - "${OFFCHAT_REQUESTER_PUBLISH:-127.0.0.1}:8741:8741"
+    volumes:
+      - offchat:/data
+
+  postgres:
+    profiles: [postgres]
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: offchat
+      POSTGRES_DB: offchat
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql
+
+  mongodb:
+    profiles: [mongodb]
+    image: mongo:8
+    restart: unless-stopped
+    volumes:
+      - mongodb:/data/db
+
+volumes:
+  offchat:
+  postgres:
+  mongodb:

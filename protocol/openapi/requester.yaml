@@ -1,0 +1,231 @@
+openapi: 3.1.0
+info:
+  title: offchat server requester API
+  version: "1"
+  summary: Ask for one secret for one command, then collect it once after a passkey approval.
+  description: |
+    The public contract for requesters (CLIs, agents). Served on the requester door, which listens on
+    loopback by default; never expose it to the internet over plain HTTP.
+
+    The secret is returned encrypted with RSA-OAEP to a one-time key the requester generated, with an
+    OAEP label that binds the request id, the exact command and the public key. A request can instead
+    ask the approver to type a one-time value (`kind: ask`). See protocol/README.md for the byte-level
+    rules and protocol/vectors/ for vectors.
+
+    Every call carries the requester token (`Authorization: Bearer ...`) unless the server runs with
+    requester authentication turned off. The token only limits who can create requests; secrets are
+    protected by the approver's passkey.
+  license:
+    name: MIT
+    identifier: MIT
+security:
+  - requesterToken: []
+servers:
+  - url: http://127.0.0.1:8741
+    description: requester door (loopback only)
+tags:
+  - name: secrets
+  - name: requests
+paths:
+  /secrets:
+    get:
+      tags: [secrets]
+      operationId: listSecrets
+      summary: List the vault's secrets
+      description: Names and metadata only; never secret values or ciphertext.
+      responses:
+        "200":
+          description: The vault's items.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secrets]
+                properties:
+                  secrets:
+                    type: array
+                    items: { $ref: "#/components/schemas/SecretInfo" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "421": { $ref: "#/components/responses/Error" }
+  /requests:
+    post:
+      tags: [requests]
+      operationId: createRequest
+      summary: Create a request
+      description: |
+        Creates a pending request that expires 5 minutes later. Send the returned `approve_url` to the
+        approver; it shows the secret name, site, account and the full command before they approve
+        (for `kind: ask`, the question and the full command, and the approver types the answer).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateRequest" }
+            examples:
+              secret:
+                value:
+                  secret: github
+                  command: gh auth login --with-token
+                  pubkey: MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA
+              ask:
+                value:
+                  kind: ask
+                  name: otp
+                  prompt: SMS code from the bank
+                  input: digits
+                  command: python3 scripts/login.py --otp-stdin
+                  pubkey: MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA
+      responses:
+        "201":
+          description: Request created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedRequest" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "411": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "421": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /requests/{id}:
+    get:
+      tags: [requests]
+      operationId: collectRequest
+      summary: Wait for and collect the result
+      description: |
+        Long-polls for up to `wait` seconds while the request is pending. An `approved` response is
+        returned exactly once; the server deletes the ciphertext as it answers, and later calls get
+        `410 consumed`. `denied` and `expired` are final.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/RequestId" }
+        - name: wait
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, maximum: 30, default: 0 }
+      responses:
+        "200":
+          description: Current state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RequestResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+        "421": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    requesterToken:
+      type: http
+      scheme: bearer
+      description: The requester token from the server's data directory (`requester-token`) or its configuration.
+  responses:
+    Error:
+      description: |
+        Error. `error` is a stable machine-readable code: unauthorized, bad_request, invalid_secret_name,
+        invalid_command, invalid_prompt, invalid_pubkey, key_too_small, command_not_allowed, unknown_secret, not_found, consumed,
+        vault_not_initialized, length_required, payload_too_large, unsupported_media_type, bad_host, too_many_pending,
+        method_not_allowed.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    SecretInfo:
+      type: object
+      required: [name, site, account, updated_at]
+      properties:
+        name: { type: string, pattern: "^[A-Za-z0-9._-]{1,64}$" }
+        site: { type: string }
+        account: { type: string }
+        updated_at: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" }
+    RequestId:
+      type: string
+      pattern: "^[A-Za-z0-9_-]{22}$"
+      description: 128 random bits, base64url.
+    CreateRequest:
+      oneOf:
+        - $ref: "#/components/schemas/SecretRequest"
+        - $ref: "#/components/schemas/AskRequest"
+    SecretRequest:
+      type: object
+      additionalProperties: true
+      required: [secret, command, pubkey]
+      properties:
+        kind: { const: secret, description: The default. }
+        secret:
+          type: string
+          pattern: "^[A-Za-z0-9._-]{1,64}$"
+          description: Name of the vault item.
+        command: { $ref: "#/components/schemas/Command" }
+        pubkey: { $ref: "#/components/schemas/Pubkey" }
+    AskRequest:
+      type: object
+      additionalProperties: true
+      required: [kind, name, prompt, command, pubkey]
+      description: The approver types a one-time value; nothing is stored. 
+      properties:
+        kind: { const: ask }
+        name:
+          type: string
+          pattern: "^[A-Za-z0-9._-]{1,64}$"
+          description: Names the question, for the audit log.
+        prompt:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: The question shown to the approver; the same character rules as `command`.
+        input:
+          enum: [text, digits]
+          default: text
+          description: Only picks the approver's keyboard.
+        command: { $ref: "#/components/schemas/Command" }
+        pubkey: { $ref: "#/components/schemas/Pubkey" }
+    Command:
+      type: string
+      minLength: 1
+      description: |
+        The command, exactly as it will be shown to the approver and run. 1-4096 UTF-8 bytes; no
+        characters in the Unicode categories Cc, Cf (bidi marks, zero-width characters), Cs, Zl or Zp.
+    Pubkey:
+      type: string
+      pattern: "^[A-Za-z0-9_-]+$"
+      description: RSA public key, SPKI DER, base64url without padding. 2048-4096 bits (a multiple of 8), exponent 65537.
+    CreatedRequest:
+      type: object
+      required: [id, approve_url, expires_at]
+      properties:
+        id: { $ref: "#/components/schemas/RequestId" }
+        approve_url: { type: string, format: uri }
+        expires_at:
+          type: string
+          pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    RequestResult:
+      oneOf:
+        - type: object
+          required: [status]
+          additionalProperties: false
+          properties:
+            status: { enum: [pending, denied, expired] }
+        - type: object
+          required: [status, ciphertext]
+          additionalProperties: false
+          properties:
+            status: { const: approved }
+            ciphertext:
+              type: string
+              pattern: "^[A-Za-z0-9_-]+$"
+              description: RSA-OAEP(SHA-256, MGF1-SHA-256, label) ciphertext, base64url.
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error: { type: string }
+        message: { type: string }
