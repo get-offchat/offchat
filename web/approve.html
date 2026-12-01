@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Approve request | offchat</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="js/approve.js"></script>
+</head>
+<body>
+<header class="masthead">
+  <a class="wordmark" href="./">offchat</a>
+  <a class="masthead-link" id="manage-link" href="./">Manage vault</a>
+</header>
+
+<main>
+  <section id="request" class="request" hidden aria-labelledby="r-secret">
+    <p class="lede" id="r-lede">A request to use the secret</p>
+    <h1 id="r-secret" class="secret-name"></h1>
+    <dl class="where" id="r-where">
+      <div><dt>Site</dt><dd id="r-site"></dd></div>
+      <div><dt>Account</dt><dd id="r-account"></dd></div>
+    </dl>
+
+    <figure class="asked" id="r-asked" hidden>
+      <figcaption>The requester asks</figcaption>
+      <blockquote id="r-prompt"></blockquote>
+    </figure>
+
+    <figure class="command">
+      <div class="fuse" aria-hidden="true"><span id="fuse" class="fuse-burn"></span></div>
+      <figcaption id="r-command-caption">for one run of this command</figcaption>
+      <pre id="r-command"></pre>
+    </figure>
+
+    <p class="expiry"><span id="r-expires" class="expiry-time"></span> left to decide</p>
+    <p class="guidance" id="r-guidance">Approve only if you expected this request and the command sends the secret
+      nowhere you don’t intend. Approving lets it be used once, for exactly this command.</p>
+
+    <!-- kind "ask": the answer -->
+    <div id="answer-block" class="answer" hidden>
+      <p class="notice notice-warn">What you type goes to the command above, once. Enter it only if that
+        command should have it.</p>
+      <label class="field" for="answer">Your answer</label>
+      <div class="answer-row">
+        <input id="answer" class="masked" type="text" autocomplete="off" autocapitalize="off" autocorrect="off"
+               spellcheck="false" aria-describedby="answer-hint">
+        <button id="b-show" class="link" type="button" aria-controls="answer" aria-pressed="false">Show</button>
+      </div>
+      <p id="answer-hint" class="hint"></p>
+    </div>
+
+    <!-- kind "ask", vault not set up yet: answers are signed with a passkey, so create one first -->
+    <form id="f-setup" class="form inline-setup" hidden>
+      <p class="prose">Answers are signed with your passkey, and this vault has none yet. Enter the
+        one-time setup code from the server’s data directory: creating the passkey also sends the answer
+        above.</p>
+      <label class="field">Setup code
+        <input id="setup-code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required
+               placeholder="XXXXX-XXXXX-XXXXX-XXXXX">
+      </label>
+      <label class="field">Name this passkey
+        <input id="setup-name" value="This device" maxlength="64" required>
+      </label>
+      <button class="button button-approve" type="submit">Create passkey and send answer</button>
+    </form>
+
+    <p id="r-warning" class="notice notice-error" role="alert" hidden></p>
+    <div id="r-policy" class="notice notice-error policy-banner" role="alert" hidden>
+      <p id="r-policy-text"></p>
+      <ul id="r-policy-list" class="policy-allowed"></ul>
+    </div>
+
+    <label id="allow-row" class="check" hidden>
+      <input id="allow-command" type="checkbox">
+      <span>Also allow this command from now on</span>
+    </label>
+
+    <div class="decision" id="decision">
+      <button id="b-approve" class="button button-approve" type="button">Approve with passkey</button>
+      <button id="b-deny" class="button button-deny" type="button">Deny</button>
+    </div>
+  </section>
+
+  <div id="status" class="status-area" aria-live="polite"></div>
+</main>
+</body>
+</html>

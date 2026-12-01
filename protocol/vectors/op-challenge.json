@@ -1,0 +1,52 @@
+{
+  "cases": [
+    {
+      "op": "put-item",
+      "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+      "fields": [
+        "github",
+        "github.com",
+        "me@example.com"
+      ],
+      "challenge_hex": "7aabe707d609d30fbd0fd9350abbef532841ba3899cbe5183391d049c9771450"
+    },
+    {
+      "op": "delete-item",
+      "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+      "fields": [
+        "github"
+      ],
+      "challenge_hex": "8efbe8de3d7603468c8850eb8e3dcaacf3fb1bd2c6c3ec60b986ceffdeb0d4ac"
+    },
+    {
+      "op": "register",
+      "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+      "fields": [
+        "iPhone"
+      ],
+      "challenge_hex": "2c789f49bee7001826257ae07cd751d9d26196cc75708c7dc0f7e2830c7ee02a"
+    },
+    {
+      "op": "set-policy",
+      "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+      "fields": [
+        "secret",
+        "github",
+        "enforce",
+        "gh auth login --with-token",
+        "gh api user"
+      ],
+      "challenge_hex": "0e4ef2df7334c2d5a88cd5bd65c93a9d2c5d9663be314a6426413fef902f535f"
+    },
+    {
+      "op": "add-credential",
+      "nonce_hex": "000102030405060708090a0b0c0d0e0f",
+      "fields_hex": [
+        "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "challenge_hex": "c7022ff53bfc9cecb3c03870193f8eb50a4d9ddf049b032348f461a18a667d1e"
+    }
+  ],
+  "note": "offchat test vectors v1. Bytes are hex; keys and DER are base64url without padding. Test-only keys: never use them.",
+  "rule": "SHA-256(lp('offchat/op/v1') || lp(op) || lp(nonce) || lp(field1) || ...). fields are UTF-8 strings, fields_hex are bytes"
+}

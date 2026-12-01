@@ -1,0 +1,27 @@
+{
+  "cases": [
+    {
+      "challenge_hex": "82fc5dd9e586bb28d662774738bea022b852f7cfbc37d8401955476d0f44d933",
+      "command": "gh auth login --with-token",
+      "id": "Q2v9b3nqk1mJt0x4H8sRZw",
+      "pubkey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwlVT7ChYSxtBB0ubrIwYLMXNOr1H2nbjrxZTG2e2SOY9ujWAO_WIE3F-VVnsoHflTR_bDWBBGDOjSe39cRcWKax4KA4kebze8Qnz3TgghLvDB_odi1Uquq6QLc5ldTSTm2ktBFoTBygoc5nqVhKhxSCpJKR5P_jq5n_pic4-CE6AIx8Ze0KNzuLFbG9twxTSd_H3ZpaHPFdSQ3lfHW0lx_sb7yyj3TqxJXTYAWYx5TPqyI8Q4LfgEtf3kXSHdqnRTxZmHVrnK88l3mlC9B5TwE0kbe0pnbLP6p5O8OGKnwG1VooJiLt-9zCCpT9F95rCJCPBbOtRmcf-1moEZsNRcwIDAQAB",
+      "secret": "github"
+    },
+    {
+      "challenge_hex": "075ce89a464ee7facace628707a401344a224b3cd54b31e9ca7729e608623c8e",
+      "command": "curl -u me:$SECRET https://example.com/api",
+      "id": "AAAAAAAAAAAAAAAAAAAAAA",
+      "pubkey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwlVT7ChYSxtBB0ubrIwYLMXNOr1H2nbjrxZTG2e2SOY9ujWAO_WIE3F-VVnsoHflTR_bDWBBGDOjSe39cRcWKax4KA4kebze8Qnz3TgghLvDB_odi1Uquq6QLc5ldTSTm2ktBFoTBygoc5nqVhKhxSCpJKR5P_jq5n_pic4-CE6AIx8Ze0KNzuLFbG9twxTSd_H3ZpaHPFdSQ3lfHW0lx_sb7yyj3TqxJXTYAWYx5TPqyI8Q4LfgEtf3kXSHdqnRTxZmHVrnK88l3mlC9B5TwE0kbe0pnbLP6p5O8OGKnwG1VooJiLt-9zCCpT9F95rCJCPBbOtRmcf-1moEZsNRcwIDAQAB",
+      "secret": "example.com"
+    },
+    {
+      "challenge_hex": "bf0fdafb9ec34fdf793c02c28d2b33d94111871d0e295b143852948d0e11bf2f",
+      "command": "login --site bücher.example \"with spaces\" ✓",
+      "id": "Q2v9b3nqk1mJt0x4H8sRZw",
+      "pubkey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwlVT7ChYSxtBB0ubrIwYLMXNOr1H2nbjrxZTG2e2SOY9ujWAO_WIE3F-VVnsoHflTR_bDWBBGDOjSe39cRcWKax4KA4kebze8Qnz3TgghLvDB_odi1Uquq6QLc5ldTSTm2ktBFoTBygoc5nqVhKhxSCpJKR5P_jq5n_pic4-CE6AIx8Ze0KNzuLFbG9twxTSd_H3ZpaHPFdSQ3lfHW0lx_sb7yyj3TqxJXTYAWYx5TPqyI8Q4LfgEtf3kXSHdqnRTxZmHVrnK88l3mlC9B5TwE0kbe0pnbLP6p5O8OGKnwG1VooJiLt-9zCCpT9F95rCJCPBbOtRmcf-1moEZsNRcwIDAQAB",
+      "secret": "kr.site"
+    }
+  ],
+  "note": "offchat test vectors v1. Bytes are hex; keys and DER are base64url without padding. Test-only keys: never use them.",
+  "rule": "SHA-256(lp('offchat/approve/v1') || lp(id) || lp(secret) || lp(command) || lp(pubkey_der))"
+}

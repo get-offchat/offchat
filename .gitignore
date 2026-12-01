@@ -1,0 +1,9 @@
+.DS_Store
+.env
+/dist/
+/bin/
+/coverage.out
+/data/
+/tmp/
+node_modules/
+test-results/

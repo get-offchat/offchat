@@ -1,0 +1,11 @@
+{
+  "cases": [
+    {
+      "approve_challenge_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "challenge_hex": "ac4214850cb46fec362218ab5ca0d14490e665eec83d71a6a1a1bd1686e82af5",
+      "set_policy_challenge_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+    }
+  ],
+  "note": "offchat test vectors v1. Bytes are hex; keys and DER are base64url without padding. Test-only keys: never use them.",
+  "rule": "SHA-256(lp('offchat/approve-and-allow/v1') || lp(approve challenge) || lp(set-policy op challenge))"
+}
