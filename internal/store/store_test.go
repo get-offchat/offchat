@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 	"testing"
 )
@@ -90,6 +91,9 @@ func TestFiles(t *testing.T) {
 		t.Errorf("audit log %q %v", log, err)
 	}
 	for _, name := range []string{"vault.json", "audit.log"} {
+		if runtime.GOOS == "windows" {
+			break // no Unix permission bits; the data directory's ACL protects the files
+		}
 		if info, err := os.Stat(dir + "/" + name); err == nil && info.Mode().Perm()&0o077 != 0 {
 			t.Errorf("%s is readable by others: %v", name, info.Mode().Perm())
 		}
