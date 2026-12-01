@@ -69,9 +69,9 @@ export async function getAssertion({ rpId, challenge, allowIds, needPrf = true }
 
 /**
  * Create a passkey that supports PRF. If the create response carries no PRF output, sign in once
- * more with the new passkey to obtain it. With `then`, that sign-in (made in any case) signs `then`,
- * so one prompt both completes the setup and signs the next action.
- * Returns { json, rawId (Uint8Array), prf (Uint8Array), assertion (JSON, with `then` only) }.
+ * more with the new passkey to obtain it; with `then`, that sign-in also signs `then`.
+ * Returns { json, rawId (Uint8Array), prf (Uint8Array), assertion (JSON of the `then` signature, or
+ * null when no extra sign-in was needed: sign it separately once the passkey is registered) }.
  */
 export async function createPasskey({ rpId, challenge, label, excludeIds = [], then = null }) {
   const cred = await navigator.credentials.create({
@@ -98,11 +98,11 @@ export async function createPasskey({ rpId, challenge, label, excludeIds = [], t
   }
   let prf = created.first;
   let assertion = null;
-  if (!prf || then) {
-    // Some platforms only return PRF output on sign-in. Without `then` the server never sees this
-    // assertion; with it, the assertion is checked once the passkey is registered.
+  if (!prf) {
+    // Some platforms (iPhone) only return PRF output on sign-in. That sign-in signs `then` when given,
+    // so the caller needs no third prompt; otherwise the server never sees this assertion.
     const signed = await getAssertion({ rpId, challenge: then ?? crypto.getRandomValues(new Uint8Array(32)), allowIds: [cred.id] });
-    if (prf) signed.prf?.fill(0); else prf = signed.prf;
+    prf = signed.prf;
     assertion = then ? signed.json : null;
   }
   return { json: registrationJson(cred), rawId: new Uint8Array(cred.rawId), prf, assertion };

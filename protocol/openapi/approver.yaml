@@ -151,7 +151,16 @@ paths:
                       uniqueItems: true
                       items: { type: string, minLength: 1 }
       responses:
-        "200": { $ref: "#/components/responses/Status" }
+        "200":
+          description: Approved. `policy_error` says why the allowed-commands list was not changed, when `allow` was sent and saving it failed (the approval stands).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { const: approved }
+                  policy_error: { type: string }
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }

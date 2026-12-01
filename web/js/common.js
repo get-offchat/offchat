@@ -137,8 +137,9 @@ export async function allowCommand(state, current, { kind, name, command }) {
 export const subjectTitle = (kind, name) => (kind === 'ask' ? `Question: ${name}` : name);
 
 /**
- * First-time setup: create a passkey and a master key that only it can unlock. With `then`, the new
- * passkey also signs that challenge in the same prompts; its assertion is returned.
+ * First-time setup: create a passkey and a master key that only it can unlock. With `then`, returns
+ * the new passkey's signature of it if the setup's own prompts produced one (see createPasskey), else
+ * null. The vault exists before anything else is asked.
  */
 export async function createVault(state, setupCode, name, then = null) {
   const nonce = await newNonce('setup');

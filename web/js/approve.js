@@ -187,21 +187,30 @@ async function main() {
     }
   };
 
-  // Setup and answer together: the sign-in that completes the setup also signs the answer.
+  // Setup and answer together, in two passkey prompts: the vault is created first (so it is never lost
+  // to a cancelled prompt), and the answer is signed by the setup's own sign-in where the platform needs
+  // one for PRF, or by one more sign-in otherwise.
   $('#f-setup').addEventListener('submit', (ev) => {
     ev.preventDefault();
     busy([...document.querySelectorAll('button')], async () => {
       try {
         const { ciphertext, challenge } = await encryptAnswer();
         setStatus(statusBox, 'Creating a passkey on this device…');
-        const assertion = await createVault(state, $('#setup-code').value, $('#setup-name').value.trim(), challenge);
+        let assertion = await createVault(state, $('#setup-code').value, $('#setup-name').value.trim(), challenge);
         $('#setup-code').value = '';
         state = await api('GET', '/api/state');
+        if (!assertion) {
+          setStatus(statusBox, 'Vault created. Confirm with your passkey to send the answer…');
+          assertion = await signChallenge(state, challenge);
+        }
         await api('POST', `/api/requests/${req.id}/approve`, { assertion, ciphertext: b64urlEncode(ciphertext) });
         close('Vault created and answer sent. The requester can collect it once, for this command only.', 'ok');
       } catch (e) {
-        if (e.code === 'not_pending' || e.status === 404) close(describeError(e), 'error');
-        else setStatus(statusBox, describeError(e), 'error');
+        if (e.code === 'not_pending' || e.status === 404) {
+          close(describeError(e), 'error');
+          return;
+        }
+        setStatus(statusBox, describeError(e), 'error');
         state = await api('GET', '/api/state').catch(() => state);
         showAnswer(); // if the vault was created but sending failed, "Send with passkey" takes over
       }
@@ -225,10 +234,24 @@ async function main() {
     };
   };
 
+  // If adding the command cannot be prepared (a full list, a network error), the approval goes ahead
+  // alone and the person is told that the list was not changed.
+  let allowProblem = null;
+  const tryAllow = async (challenge) => {
+    allowProblem = null;
+    try {
+      return await withAllow(challenge);
+    } catch (e) {
+      allowProblem = describeError(e);
+      return { challenge, allow: undefined };
+    }
+  };
+
   /** Upload the approval; returns [message, kind] for the status line. */
   const send = async (body, done) => {
     const res = await api('POST', `/api/requests/${req.id}/approve`, body);
-    if (res.policy_error) return [`${done} The allowed list was not changed: ${res.policy_error}`, 'error'];
+    const problem = res.policy_error ?? allowProblem;
+    if (problem) return [`${done} The allowed list was not changed: ${problem}`, 'error'];
     return [body.allow ? `${done} This command is now on the allowed list.` : done, 'ok'];
   };
 
@@ -236,7 +259,7 @@ async function main() {
     let plaintext = null;
     try {
       // The challenge is computed from what is on screen, not taken from the server.
-      const { challenge, allow } = await withAllow(await approveChallenge(req.id, req.secret, req.command, pubDer));
+      const { challenge, allow } = await tryAllow(await approveChallenge(req.id, req.secret, req.command, pubDer));
       const { assertion, masterKey } = await signAndUnlock(state, challenge);
       plaintext = await decryptItem(masterKey, {
         name: req.secret, site: req.item.site, account: req.item.account,
@@ -253,8 +276,8 @@ async function main() {
   const approveAsk = async () => {
     const { ciphertext, challenge: answerChallenge } = await encryptAnswer();
     const body = { ciphertext: b64urlEncode(ciphertext) };
-    if (state.initialized) {  // otherwise the server runs with --ask-without-passkey
-      const { challenge, allow } = await withAllow(answerChallenge);
+    if (state.initialized) { // a server: answers are signed. Directly (offchat ask) there is no passkey
+      const { challenge, allow } = await tryAllow(answerChallenge);
       Object.assign(body, { assertion: await signChallenge(state, challenge), allow });
     }
     return send(body, 'Sent. The requester can collect it once, for this command only.');

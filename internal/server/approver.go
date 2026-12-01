@@ -234,6 +234,7 @@ func (a *App) approve(w http.ResponseWriter, r *http.Request, params []string) e
 	if allow != nil {
 		// The approval stands even if the list cannot be saved. The counter is already stored.
 		if err := a.vault.setPolicy(ctx, req.kind, req.name, *allow, nil); err != nil {
+			a.cfg.Logger.Error("saving an allowed-commands list after an approval failed", "error", err)
 			result["policy_error"] = apiMessage(err)
 		} else {
 			a.audit.record(ctx, "policy_set", merge(audit, fields{"kind": req.kind, "name": req.name, "mode": allow.Mode, "commands": allow.Commands}))
