@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/get-offchat/offchat/internal/ask"
+	"github.com/get-offchat/offchat/internal/client"
 	"github.com/get-offchat/offchat/internal/config"
 	"github.com/get-offchat/offchat/internal/run"
 	"github.com/get-offchat/offchat/internal/tunnel"
@@ -31,6 +32,8 @@ type where struct {
 	tunnelCmd  string // ad hoc provider: start command
 	tunnelURL  string // ad hoc provider: where its address comes from
 	tunnelStop string // ad hoc provider: stop command
+	server     string // a self-hosted server's requester URL
+	local      bool   // answer locally even if a server is configured
 }
 
 const tunnelDefault = "default"
@@ -47,7 +50,21 @@ func (w *where) register(cmd *cobra.Command) {
 	fl.StringVar(&w.tunnelCmd, "tunnel-cmd", "", "a tunnel command of your own, with {port} and {path}")
 	fl.StringVar(&w.tunnelURL, "tunnel-url", `regex:https://\S+`, "with --tunnel-cmd: regex:<expr>, cmd:<command> or fixed:<url>")
 	fl.StringVar(&w.tunnelStop, "tunnel-stop", "", "with --tunnel-cmd: a command that removes the tunnel")
-	cmd.MarkFlagsMutuallyExclusive("tunnel", "tunnel-cmd")
+	fl.StringVar(&w.server, "server", "", "ask through a self-hosted offchat server (default: the one 'offchat setup' saved) [OFFCHAT_SERVER]")
+	fl.BoolVar(&w.local, "local", false, "answer on this computer even if a server is configured")
+	cmd.MarkFlagsMutuallyExclusive("tunnel", "tunnel-cmd", "server", "local")
+}
+
+// useServer reports whether the question goes to a self-hosted server.
+func (w *where) useServer() (bool, error) {
+	if w.server != "" {
+		return true, nil
+	}
+	if w.local || w.tunnel != "" || w.tunnelCmd != "" {
+		return false, nil
+	}
+	cfg, err := config.Load()
+	return err == nil && (cfg.Server != "" || os.Getenv("OFFCHAT_SERVER") != ""), err
 }
 
 func (w *where) check() error {
@@ -117,6 +134,13 @@ func runAsk(cmd *cobra.Command, args []string, f *askFlags) error {
 
 // obtainAnswer opens the question where w says, waits for the answer and closes everything again.
 func obtainAnswer(ctx context.Context, stderr io.Writer, q ask.Question, w *where) ([]byte, error) {
+	if remote, err := w.useServer(); err != nil {
+		return nil, exitf(ExitFailure, "%w", err)
+	} else if remote {
+		return fromServer(ctx, stderr, w.server, w.timeout+30*time.Second, func(c *client.Client) (*client.Pending, error) {
+			return c.Ask(ctx, client.Question{Name: q.Name, Prompt: q.Prompt, Input: q.Input}, q.Command, w.keyBits)
+		}, fmt.Sprintf("answer %q for this command", q.Prompt))
+	}
 	server, err := ask.New(q, w.keyBits, w.timeout)
 	if err != nil {
 		return nil, exitf(ExitFailure, "%w", err)

@@ -35,8 +35,8 @@ of a program, without arguments.
 sudo and ssh run the helper with the prompt as its argument and read the answer from its standard
 output. The person sees the prompt and the command that asks (read from the parent process).
 
-Where the question is answered comes from the settings file (askpass = "local", "tunnel" or
-"tunnel:<provider>") or $OFFCHAT_ASKPASS; the default is a browser on this computer.`,
+Where the question is answered comes from the settings file (askpass = "local", "tunnel",
+"tunnel:<provider>" or "server") or $OFFCHAT_ASKPASS; the default is a browser on this computer.`,
 		Args:          cobra.MaximumNArgs(1),
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -58,10 +58,16 @@ func runAskpass(cmd *cobra.Command, prompt string) error {
 	mode := firstNonEmpty(os.Getenv("OFFCHAT_ASKPASS"), cfg.Askpass, "local")
 	switch kind, provider, _ := strings.Cut(mode, ":"); kind {
 	case "local":
+		w.local = true
 	case "tunnel":
 		w.tunnel = firstNonEmpty(provider, tunnelDefault)
+	case "server":
+		w.server = firstNonEmpty(provider, os.Getenv("OFFCHAT_SERVER"), cfg.Server)
+		if w.server == "" {
+			return exitf(ExitUsage, "askpass = \"server\" needs a server: run 'offchat setup' first")
+		}
 	default:
-		return exitf(ExitUsage, "askpass must be local, tunnel or tunnel:<provider>, not %q", mode)
+		return exitf(ExitUsage, "askpass must be local, tunnel, tunnel:<provider> or server, not %q", mode)
 	}
 
 	parent, command := parentCommand(cmd.Context())

@@ -84,7 +84,7 @@ phone through a tunnel, or on a self-hosted offchat server.`,
 		SilenceErrors: true,
 	}
 	root.SetVersionTemplate("offchat {{.Version}}\n")
-	root.AddCommand(newAskCmd(), newAnswerCmd(), newAskpassCmd())
+	root.AddCommand(newAskCmd(), newAnswerCmd(), newAskpassCmd(), newRunCmd(), newListCmd(), newSetupCmd(), newServerCmd())
 	return root
 }
 
