@@ -114,8 +114,8 @@ func (s *Server) Token() string { return s.token }
 func (s *Server) Expires() time.Time { return s.expires }
 
 // Start listens on addr (for example "127.0.0.1:0") and serves until Close. It returns the base URL.
-func (s *Server) Start(addr string) (string, error) {
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
+func (s *Server) Start(ctx context.Context, addr string) (string, error) {
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
 		return "", err
 	}
@@ -152,12 +152,13 @@ func (s *Server) Wait(ctx context.Context) ([]byte, error) {
 	}
 }
 
-// Close stops serving. The page may still be open; it then reports that the request is gone.
-func (s *Server) Close() error {
+// Close stops serving, also when ctx is already cancelled. A page that is still open then reports that
+// the request is gone.
+func (s *Server) Close(ctx context.Context) error {
 	if s.httpServer == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	return s.httpServer.Shutdown(ctx)
 }

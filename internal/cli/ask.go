@@ -5,24 +5,62 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/get-offchat/offchat/internal/ask"
+	"github.com/get-offchat/offchat/internal/config"
 	"github.com/get-offchat/offchat/internal/run"
+	"github.com/get-offchat/offchat/internal/tunnel"
 )
+
+// where says where a question is answered: locally (default), through a tunnel, or on a server.
+type where struct {
+	timeout    time.Duration
+	keyBits    int
+	listen     string
+	noOpen     bool
+	tunnel     string // provider name; "" means no tunnel, tunnelDefault the configured default
+	tunnelCmd  string // ad hoc provider: start command
+	tunnelURL  string // ad hoc provider: where its address comes from
+	tunnelStop string // ad hoc provider: stop command
+}
+
+const tunnelDefault = "default"
+
+func (w *where) register(cmd *cobra.Command) {
+	fl := cmd.Flags()
+	fl.DurationVar(&w.timeout, "timeout", 5*time.Minute, "how long the question stays open")
+	fl.IntVar(&w.keyBits, "key-bits", 3072, "size of the one-time RSA key (2048, 3072 or 4096)")
+	fl.StringVar(&w.listen, "listen", "127.0.0.1:0", "address of the local answer page")
+	fl.BoolVar(&w.noOpen, "no-open", false, "do not open the answer page in a browser")
+	fl.StringVar(&w.tunnel, "tunnel", "", "answer from another device through a tunnel: cloudflare (default), "+
+		"tailscale, tailscale-funnel, or one defined in the config file")
+	fl.Lookup("tunnel").NoOptDefVal = tunnelDefault
+	fl.StringVar(&w.tunnelCmd, "tunnel-cmd", "", "a tunnel command of your own, with {port} and {path}")
+	fl.StringVar(&w.tunnelURL, "tunnel-url", `regex:https://\S+`, "with --tunnel-cmd: regex:<expr>, cmd:<command> or fixed:<url>")
+	fl.StringVar(&w.tunnelStop, "tunnel-stop", "", "with --tunnel-cmd: a command that removes the tunnel")
+	cmd.MarkFlagsMutuallyExclusive("tunnel", "tunnel-cmd")
+}
+
+func (w *where) check() error {
+	if w.keyBits != 2048 && w.keyBits != 3072 && w.keyBits != 4096 {
+		return exitf(ExitUsage, "--key-bits must be 2048, 3072 or 4096")
+	}
+	return nil
+}
 
 type askFlags struct {
 	deliveryFlags
-	digits  bool
-	timeout time.Duration
-	keyBits int
-	listen  string
-	noOpen  bool
+	where
+	digits bool
 }
 
 func newAskCmd() *cobra.Command {
@@ -35,9 +73,10 @@ Nothing is stored. The person sees PROMPT, quoted as your question, and the exac
 reaches that command only, through $OFFCHAT_SECRET or (with --stdin) its standard input.
 
 By default the question is answered in a browser on this computer, or with 'offchat answer' in another
-terminal.`,
+terminal. With --tunnel it is answered on a phone or another device.`,
 		Example: `  offchat ask card-pin "First two digits of the card PIN" --digits --stdin -- ./pay.py
-  offchat ask otp "SMS code from the bank" --digits -c 'login --otp "$OFFCHAT_SECRET"'`,
+  offchat ask otp "SMS code from the bank" --digits --tunnel -c 'login --otp "$OFFCHAT_SECRET"'
+  offchat ask otp "SMS code" --tunnel=tailscale --stdin -- ./login.sh`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if n := len(positional(cmd, args)); n != 2 {
 				return fmt.Errorf("want NAME and PROMPT before the command, got %d argument(s)", n)
@@ -46,24 +85,19 @@ terminal.`,
 		},
 		RunE: func(cmd *cobra.Command, args []string) error { return runAsk(cmd, args, &f) },
 	}
-	f.register(cmd)
-	fl := cmd.Flags()
-	fl.BoolVar(&f.digits, "digits", false, "the answer is digits (numeric keyboard; iOS offers codes from Messages)")
-	fl.DurationVar(&f.timeout, "timeout", 5*time.Minute, "how long the question stays open")
-	fl.IntVar(&f.keyBits, "key-bits", 3072, "size of the one-time RSA key (2048, 3072 or 4096)")
-	fl.StringVar(&f.listen, "listen", "127.0.0.1:0", "address of the answer page (loopback only, unless you know why)")
-	fl.BoolVar(&f.noOpen, "no-open", false, "do not open the answer page in a browser")
+	f.deliveryFlags.register(cmd)
+	f.where.register(cmd)
+	cmd.Flags().BoolVar(&f.digits, "digits", false, "the answer is digits (numeric keyboard; iOS offers codes from Messages)")
 	return cmd
 }
 
 func runAsk(cmd *cobra.Command, args []string, f *askFlags) error {
-	stderr := stderrOf(cmd)
 	shown, argv, err := f.commandLine(cmd, args)
 	if err != nil {
 		return err
 	}
-	if f.keyBits != 2048 && f.keyBits != 3072 && f.keyBits != 4096 {
-		return exitf(ExitUsage, "--key-bits must be 2048, 3072 or 4096")
+	if err := f.check(); err != nil {
+		return err
 	}
 	pos := positional(cmd, args)
 	input := "text"
@@ -74,36 +108,109 @@ func runAsk(cmd *cobra.Command, args []string, f *askFlags) error {
 	if err := q.Validate(); err != nil {
 		return exitf(ExitUsage, "%w", err)
 	}
+	answer, err := obtainAnswer(cmd.Context(), stderrOf(cmd), q, &f.where)
+	if err != nil {
+		return err
+	}
+	return deliver(cmd.Context(), stderrOf(cmd), f.options(argv, answer), "answered")
+}
 
-	server, err := ask.New(q, f.keyBits, f.timeout)
+// obtainAnswer opens the question where w says, waits for the answer and closes everything again.
+func obtainAnswer(ctx context.Context, stderr io.Writer, q ask.Question, w *where) ([]byte, error) {
+	server, err := ask.New(q, w.keyBits, w.timeout)
 	if err != nil {
-		return exitf(ExitFailure, "%w", err)
+		return nil, exitf(ExitFailure, "%w", err)
 	}
-	base, err := server.Start(f.listen)
+	base, err := server.Start(ctx, w.listen)
 	if err != nil {
-		return exitf(ExitFailure, "cannot start the answer page: %w", err)
+		return nil, exitf(ExitFailure, "cannot start the answer page: %w", err)
 	}
+	defer func() { _ = server.Close(ctx) }()
 	unpublish, err := server.Publish(base)
 	if err != nil {
-		_ = server.Close()
-		return exitf(ExitFailure, "cannot list the question for 'offchat answer': %w", err)
+		return nil, exitf(ExitFailure, "cannot list the question for 'offchat answer': %w", err)
 	}
+	defer unpublish()
+
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	link := server.Link(base)
+	if w.tunnel != "" || w.tunnelCmd != "" {
+		tun, err := openTunnel(ctx, stderr, w, base, server.ID())
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if err := tun.Close(ctx); err != nil {
+				say(stderr, "%s", err)
+			}
+		}()
+		link = server.Link(tun.Base)
+	} else if !w.noOpen {
+		openBrowser(ctx, link)
+	}
 	say(stderr, "answer %q for this command: %s", q.Prompt, link)
 	say(stderr, "or run 'offchat answer' in another terminal (open until %s)", server.Expires().Local().Format(time.Kitchen))
-	if !f.noOpen {
-		openBrowser(cmd.Context(), link)
-	}
 
-	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-	answer, waitErr := server.Wait(ctx)
-	stop()
-	unpublish()
-	_ = server.Close()
-	if waitErr != nil {
-		return waitExit(waitErr)
+	answer, err := server.Wait(ctx)
+	if err != nil {
+		return nil, waitExit(err)
 	}
-	return deliver(cmd.Context(), stderr, f.options(argv, answer), "answered")
+	return answer, nil
+}
+
+func openTunnel(ctx context.Context, stderr io.Writer, w *where, base, id string) (*tunnel.Tunnel, error) {
+	var spec tunnel.Spec
+	name := "your tunnel"
+	if w.tunnelCmd != "" {
+		spec = tunnel.Spec{Start: w.tunnelCmd, URL: w.tunnelURL, Stop: w.tunnelStop, Mounted: strings.Contains(w.tunnelCmd, "{path}")}
+	} else {
+		cfg, err := config.Load()
+		if err != nil {
+			return nil, exitf(ExitFailure, "%w", err)
+		}
+		provider := w.tunnel
+		if provider == tunnelDefault {
+			provider = ""
+		}
+		if spec, name, err = cfg.TunnelSpec(provider); err != nil {
+			return nil, exitf(ExitUsage, "%w", err)
+		}
+	}
+	port, err := portOf(base)
+	if err != nil {
+		return nil, exitf(ExitFailure, "%w", err)
+	}
+	say(stderr, "opening a tunnel (%s)...", name)
+	for attempt := 1; ; attempt++ {
+		tun, err := tunnel.Open(ctx, spec, port, "/offchat/"+id)
+		if err == nil {
+			return tun, nil
+		}
+		// Cloudflare's free quick tunnels often answer "429 Too Many Requests" for a minute.
+		if !strings.Contains(err.Error(), "status 429") || attempt == tunnelAttempts {
+			return nil, exitf(ExitFailure, "%w", err)
+		}
+		say(stderr, "the tunnel provider is busy (429); trying again in %s", tunnelRetryWait)
+		select {
+		case <-time.After(tunnelRetryWait):
+		case <-ctx.Done():
+			return nil, waitExit(ctx.Err())
+		}
+	}
+}
+
+const (
+	tunnelAttempts  = 4
+	tunnelRetryWait = 20 * time.Second
+)
+
+func portOf(base string) (int, error) {
+	u, err := url.Parse(base)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(u.Port())
 }
 
 func waitExit(err error) error {
