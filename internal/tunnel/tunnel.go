@@ -126,9 +126,12 @@ func (t *Tunnel) startAndWatch(ctx, startCtx context.Context, expr string) (stri
 	go func() { _ = t.proc.Wait(); _ = w.Close(); close(exited) }()
 
 	found := make(chan string, 1)
+	scanned := make(chan struct{}) // closed once the output up to the match or the end is read
 	var mu sync.Mutex
 	var output strings.Builder
 	go func() {
+		defer func() { _, _ = io.Copy(io.Discard, r) }() // keep draining so the provider never blocks
+		defer close(scanned)
 		sc := bufio.NewScanner(r)
 		for sc.Scan() {
 			line := sc.Text()
@@ -140,12 +143,17 @@ func (t *Tunnel) startAndWatch(ctx, startCtx context.Context, expr string) (stri
 			output.WriteString(line + "\n")
 			mu.Unlock()
 		}
-		_, _ = io.Copy(io.Discard, r) // keep draining so the provider never blocks on its output
 	}()
 	select {
 	case address := <-found:
 		return address, nil
 	case <-exited:
+		<-scanned // the pipe is closed, so this is quick: read its last lines for the error
+		select {
+		case address := <-found:
+			return address, nil
+		default:
+		}
 	case <-startCtx.Done():
 	}
 	mu.Lock()

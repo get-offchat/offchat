@@ -14,6 +14,8 @@ All notable changes are recorded here. The format follows
   before the confirmation reached the phone. The answer itself was delivered.
 - A link through a new tunnel could fail to open for up to a minute while the tunnel's host name was
   not yet in DNS: offchat now shows the link once the tunnel address answers.
+- When a tunnel provider failed at once, its last message could be missing from the error, and with it
+  the retry on Cloudflare's "429 Too Many Requests".
 
 ## [0.1.0] - 2026-12-01
 
