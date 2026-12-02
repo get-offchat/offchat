@@ -166,6 +166,10 @@ func obtainAnswer(ctx context.Context, stderr io.Writer, q protocol.Question, w 
 			return nil, err
 		}
 		defer func() {
+			// The decision's answer must reach the other device before the tunnel goes: finish the
+			// page's requests first, then give the provider a moment to relay the last response.
+			_ = server.Close(ctx)
+			time.Sleep(tunnelDrain)
 			if err := tun.Close(ctx); err != nil {
 				say(stderr, "%s", err)
 			}
@@ -210,6 +214,11 @@ func openTunnel(ctx context.Context, stderr io.Writer, w *where, base, id string
 	for attempt := 1; ; attempt++ {
 		tun, err := tunnel.Open(ctx, spec, port, "/offchat/"+id)
 		if err == nil {
+			// The page has no secret in it, so probing its address is harmless.
+			say(stderr, "waiting until the tunnel address answers...")
+			if err := tunnel.WaitReachable(ctx, tun.Base+"/approve", tunnelReachTimeout); err != nil {
+				say(stderr, "%s; the link may need a minute before it opens", err)
+			}
 			return tun, nil
 		}
 		// Cloudflare's free quick tunnels often answer "429 Too Many Requests" for a minute.
@@ -228,6 +237,10 @@ func openTunnel(ctx context.Context, stderr io.Writer, w *where, base, id string
 const (
 	tunnelAttempts  = 4
 	tunnelRetryWait = 20 * time.Second
+	// tunnelReachTimeout bounds the wait for a new tunnel address to start working.
+	tunnelReachTimeout = 90 * time.Second
+	// tunnelDrain is how long a tunnel stays up after the page's last response, so it reaches the device.
+	tunnelDrain = 1500 * time.Millisecond
 )
 
 func portOf(base string) (int, error) {

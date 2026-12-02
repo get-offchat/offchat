@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 
+import { fileURLToPath } from 'node:url';
+
 import { startOffchat } from './helpers.mjs';
 
 const printAnswer = ['--', 'python3', '-c', 'import sys; v = sys.stdin.read(); print("got", len(v), v)'];
@@ -54,4 +56,15 @@ test('without the token in the link, the page cannot read the question', async (
   await expect(page.locator('#status .notice')).toContainText('access token');
   oc.proc.kill('SIGTERM');
   await oc.done;
+});
+
+test('through a tunnel, the page still gets the answer\'s confirmation before the tunnel closes', async ({ page }) => {
+  const relay = fileURLToPath(new URL('slow-tunnel.mjs', import.meta.url));
+  const oc = startOffchat(['ask', 'otp', 'SMS code', '--no-open', '--tunnel-cmd', `node ${relay} {port}`,
+    '--tunnel-url', 'regex:http://127\\.0\\.0\\.1:\\d+', ...printAnswer]);
+  await page.goto(await oc.link);
+  await page.locator('#answer').fill('abcdef');
+  await page.click('#b-approve');
+  await expect(page.locator('#status .notice')).toContainText('Sent');
+  expect((await oc.done).code).toBe(0);
 });

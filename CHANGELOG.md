@@ -6,6 +6,15 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-02
+
+### Fixed
+
+- Through a tunnel, the page showed an error (502) after the answer was sent: offchat closed the tunnel
+  before the confirmation reached the phone. The answer itself was delivered.
+- A link through a new tunnel could show 530 or fail to resolve for up to a minute: offchat now shows
+  the link once the tunnel address answers.
+
 ## [0.1.0] - 2026-12-01
 
 First release.
@@ -22,5 +31,6 @@ First release.
 
 offchat continues passkey-vault, whose server and vault it reimplements in Go with a new protocol (`offchat/v1`).
 
-[Unreleased]: https://github.com/get-offchat/offchat/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/get-offchat/offchat/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/get-offchat/offchat/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/get-offchat/offchat/releases/tag/v0.1.0
