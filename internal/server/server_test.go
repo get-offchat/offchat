@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/get-offchat/offchat/internal/client"
+	"github.com/get-offchat/offchat/internal/httpapi"
 )
 
 const origin = "http://localhost:8740"
@@ -137,7 +138,7 @@ func (e *env) raw(method, path string, body []byte, headers map[string]string) (
 }
 
 func code(err error) string {
-	var e *client.APIError
+	var e *httpapi.Error
 	if errors.As(err, &e) {
 		return e.Code
 	}
@@ -370,7 +371,7 @@ func TestRequesterValidation(t *testing.T) {
 	if st, out := e.raw(http.MethodPost, "/requests", []byte(`{}`), map[string]string{"Content-Type": "text/plain"}); st != http.StatusUnsupportedMediaType {
 		t.Errorf("content type: %d %v", st, out)
 	}
-	if st, _ := e.raw(http.MethodPost, "/requests", bytes.Repeat([]byte("x"), maxBody+1), jsonType); st != http.StatusRequestEntityTooLarge {
+	if st, _ := e.raw(http.MethodPost, "/requests", bytes.Repeat([]byte("x"), httpapi.MaxBody+1), jsonType); st != http.StatusRequestEntityTooLarge {
 		t.Errorf("large body: %d", st)
 	}
 	if st, out := e.raw(http.MethodGet, "/secrets", nil, map[string]string{"Host": "evil.example"}); st != http.StatusMisdirectedRequest || out["error"] != "bad_host" {

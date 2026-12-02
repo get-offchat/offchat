@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/get-offchat/offchat/internal/fsutil"
 	"github.com/get-offchat/offchat/internal/protocol"
 	"github.com/get-offchat/offchat/internal/store"
 )
@@ -138,8 +139,8 @@ func loadRequesterToken(cfg Config) (string, error) {
 	if raw, err := os.ReadFile(path); err == nil { //nolint:gosec // our own data directory
 		return strings.TrimSpace(string(raw)), nil
 	}
-	token := "offr_" + protocol.B64(randomBytes(32))
-	return token, store.WriteFileAtomic(path, []byte(token+"\n"))
+	token := "offr_" + protocol.B64(protocol.RandomBytes(32))
+	return token, fsutil.WriteFileAtomic(path, []byte(token+"\n"))
 }
 
 // Start listens on both doors and serves in the background until Shutdown.

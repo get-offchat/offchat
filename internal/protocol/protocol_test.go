@@ -248,3 +248,18 @@ func TestBase64URL(t *testing.T) {
 		t.Error("round trip failed")
 	}
 }
+
+func TestShellJoin(t *testing.T) {
+	for argv, want := range map[string]string{
+		"gh|auth|login":             "gh auth login",
+		"python3|-c|print('x')":     `python3 -c 'print('"'"'x'"'"')'`,
+		"a b|c":                     "'a b' c",
+		"echo|$HOME":                "echo '$HOME'",
+		"x|":                        "x ''",
+		"curl|-u|me:pw@example.com": "curl -u me:pw@example.com",
+	} {
+		if got := protocol.ShellJoin(strings.Split(argv, "|")); got != want {
+			t.Errorf("ShellJoin(%q) = %s, want %s", argv, got, want)
+		}
+	}
+}

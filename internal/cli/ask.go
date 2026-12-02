@@ -18,6 +18,7 @@ import (
 	"github.com/get-offchat/offchat/internal/ask"
 	"github.com/get-offchat/offchat/internal/client"
 	"github.com/get-offchat/offchat/internal/config"
+	"github.com/get-offchat/offchat/internal/protocol"
 	"github.com/get-offchat/offchat/internal/run"
 	"github.com/get-offchat/offchat/internal/tunnel"
 )
@@ -41,7 +42,7 @@ const tunnelDefault = "default"
 func (w *where) register(cmd *cobra.Command) {
 	fl := cmd.Flags()
 	fl.DurationVar(&w.timeout, "timeout", 5*time.Minute, "how long the question stays open")
-	fl.IntVar(&w.keyBits, "key-bits", 3072, "size of the one-time RSA key (2048, 3072 or 4096)")
+	keyBitsFlag(fl, &w.keyBits)
 	fl.StringVar(&w.listen, "listen", "127.0.0.1:0", "address of the local answer page")
 	fl.BoolVar(&w.noOpen, "no-open", false, "do not open the answer page in a browser")
 	fl.StringVar(&w.tunnel, "tunnel", "", "answer from another device through a tunnel: cloudflare (default), "+
@@ -63,13 +64,13 @@ func (w *where) useServer() (bool, error) {
 	if w.local || w.tunnel != "" || w.tunnelCmd != "" {
 		return false, nil
 	}
-	cfg, err := config.Load()
-	return err == nil && (cfg.Server != "" || os.Getenv("OFFCHAT_SERVER") != ""), err
+	cfg, err := config.Effective()
+	return err == nil && cfg.Server != "", err
 }
 
 func (w *where) check() error {
-	if w.keyBits != 2048 && w.keyBits != 3072 && w.keyBits != 4096 {
-		return exitf(ExitUsage, "--key-bits must be 2048, 3072 or 4096")
+	if err := checkKeyBits(w.keyBits); err != nil {
+		return err
 	}
 	return nil
 }
@@ -121,7 +122,7 @@ func runAsk(cmd *cobra.Command, args []string, f *askFlags) error {
 	if f.digits {
 		input = "digits"
 	}
-	q := ask.Question{Name: pos[0], Prompt: pos[1], Input: input, Command: shown}
+	q := protocol.Question{Name: pos[0], Prompt: pos[1], Input: input, Command: shown}
 	if err := q.Validate(); err != nil {
 		return exitf(ExitUsage, "%w", err)
 	}
@@ -133,12 +134,12 @@ func runAsk(cmd *cobra.Command, args []string, f *askFlags) error {
 }
 
 // obtainAnswer opens the question where w says, waits for the answer and closes everything again.
-func obtainAnswer(ctx context.Context, stderr io.Writer, q ask.Question, w *where) ([]byte, error) {
+func obtainAnswer(ctx context.Context, stderr io.Writer, q protocol.Question, w *where) ([]byte, error) {
 	if remote, err := w.useServer(); err != nil {
 		return nil, exitf(ExitFailure, "%w", err)
 	} else if remote {
 		return fromServer(ctx, stderr, w.server, w.timeout+30*time.Second, func(c *client.Client) (*client.Pending, error) {
-			return c.Ask(ctx, client.Question{Name: q.Name, Prompt: q.Prompt, Input: q.Input}, q.Command, w.keyBits)
+			return c.Ask(ctx, q, w.keyBits)
 		}, fmt.Sprintf("answer %q for this command", q.Prompt))
 	}
 	server, err := ask.New(q, w.keyBits, w.timeout)
@@ -189,7 +190,7 @@ func openTunnel(ctx context.Context, stderr io.Writer, w *where, base, id string
 	if w.tunnelCmd != "" {
 		spec = tunnel.Spec{Start: w.tunnelCmd, URL: w.tunnelURL, Stop: w.tunnelStop, Mounted: strings.Contains(w.tunnelCmd, "{path}")}
 	} else {
-		cfg, err := config.Load()
+		cfg, err := config.Effective()
 		if err != nil {
 			return nil, exitf(ExitFailure, "%w", err)
 		}

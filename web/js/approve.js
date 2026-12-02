@@ -67,7 +67,7 @@ function showAsk(req, state) {
   $('#r-guidance').textContent = 'Answer only if you expected this question. Nothing is stored: the value is '
     + 'encrypted on this device for this command only.';
   // Without a server there is no passkey: the access token in the link is what lets this page answer.
-  $('#b-approve').textContent = state.mode === 'direct' ? 'Send' : 'Send with passkey';
+  $('#b-approve').textContent = signs(state) ? 'Send with passkey' : 'Send';
   const answer = $('#answer');
   if (req.input === 'digits') {
     answer.inputMode = 'numeric';
@@ -84,6 +84,9 @@ function showAsk(req, state) {
   show.hidden = !masking;
   $('#answer-hint').textContent = masking ? '' : 'This browser shows what you type.';
 }
+
+/** A server signs every approval with a passkey; the answer page of `offchat ask` has none. */
+const signs = (state) => state.mode !== 'direct';
 
 /** The answer as bytes, checked against what the requester's key can carry. */
 function answerBytes(pubKey) {
@@ -114,7 +117,7 @@ async function main() {
   }
 
   const ask = req.kind === 'ask';
-  $('#manage-link').hidden = state.mode === 'direct'; // offchat ask: nothing to manage
+  $('#manage-link').hidden = !signs(state); // offchat ask: nothing to manage
   const name = ask ? req.name : req.secret;
   if (ask) showAsk(req, state); else showSecret(req);
   $('#r-command').textContent = req.command;
@@ -164,7 +167,7 @@ async function main() {
 
   const buttons = [$('#b-approve'), $('#b-deny')];
   // An answer is signed by a passkey; without a vault there is none, so offer first-time setup here.
-  const needsSetup = () => ask && !state.initialized && state.ask_signature;
+  const needsSetup = () => ask && !state.initialized && signs(state);
   const showAnswer = () => {
     const setup = needsSetup();
     $('#f-setup').hidden = !setup || problems.length > 0;
@@ -276,7 +279,7 @@ async function main() {
   const approveAsk = async () => {
     const { ciphertext, challenge: answerChallenge } = await encryptAnswer();
     const body = { ciphertext: b64urlEncode(ciphertext) };
-    if (state.initialized) { // a server: answers are signed. Directly (offchat ask) there is no passkey
+    if (signs(state)) {
       const { challenge, allow } = await tryAllow(answerChallenge);
       Object.assign(body, { assertion: await signChallenge(state, challenge), allow });
     }
@@ -284,7 +287,7 @@ async function main() {
   };
 
   $('#b-approve').addEventListener('click', () => busy(buttons, async () => {
-    setStatus(statusBox, state.mode === 'direct' ? 'Sending…' : 'Waiting for your passkey…');
+    setStatus(statusBox, signs(state) ? 'Waiting for your passkey…' : 'Sending…');
     try {
       close(...await (ask ? approveAsk() : approveSecret()));
     } catch (e) {

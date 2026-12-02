@@ -6,16 +6,13 @@
 package client
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -23,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/get-offchat/offchat/internal/httpapi"
 	"github.com/get-offchat/offchat/internal/protocol"
 )
 
@@ -36,22 +34,9 @@ var (
 	ErrTimeout = errors.New("no decision in time")
 )
 
-// APIError is an error answer from the server. Code is stable (protocol/README.md).
-type APIError struct {
-	Status  int
-	Code    string `json:"error"`
-	Message string `json:"message"`
-}
-
-func (e *APIError) Error() string {
-	return fmt.Sprintf("%s: %s (HTTP %d)", e.Code, e.Message, e.Status)
-}
-
 // Client is a connection to a requester door.
 type Client struct {
-	base  string
-	token string
-	http  *http.Client
+	api *httpapi.Client
 }
 
 // New returns a client for the requester door at base, sending token if it is not empty. Loopback
@@ -61,7 +46,7 @@ func New(base, token string) *Client {
 	if isLoopback(base) {
 		transport.Proxy = nil
 	}
-	return &Client{base: strings.TrimRight(base, "/"), token: token, http: &http.Client{Transport: transport}}
+	return &Client{api: &httpapi.Client{Base: strings.TrimRight(base, "/"), Token: token, HTTP: &http.Client{Transport: transport}}}
 }
 
 func isLoopback(base string) bool {
@@ -91,22 +76,17 @@ func (c *Client) ListSecrets(ctx context.Context) ([]Secret, error) {
 	return body.Secrets, err
 }
 
-// Question is a value the approver types (kind "ask").
-type Question struct {
-	Name, Prompt, Input string
-}
-
 // Request asks for the stored secret to be used for exactly command.
 func (c *Client) Request(ctx context.Context, secret, command string, keyBits int) (*Pending, error) {
 	return c.create(ctx, map[string]string{"secret": secret, "command": command}, keyBits,
 		func(id string, der []byte) []byte { return protocol.OAEPLabel(id, command, der) })
 }
 
-// Ask asks the approver to type a value for exactly command. Nothing is stored in the vault.
-func (c *Client) Ask(ctx context.Context, q Question, command string, keyBits int) (*Pending, error) {
-	fields := map[string]string{"kind": "ask", "name": q.Name, "prompt": q.Prompt, "input": q.Input, "command": command}
+// Ask asks the approver to type a value for exactly q.Command. Nothing is stored in the vault.
+func (c *Client) Ask(ctx context.Context, q protocol.Question, keyBits int) (*Pending, error) {
+	fields := map[string]string{"kind": "ask", "name": q.Name, "prompt": q.Prompt, "input": q.Input, "command": q.Command}
 	return c.create(ctx, fields, keyBits,
-		func(id string, der []byte) []byte { return protocol.AskOAEPLabel(id, q.Name, q.Prompt, command, der) })
+		func(id string, der []byte) []byte { return protocol.AskOAEPLabel(id, q.Name, q.Prompt, q.Command, der) })
 }
 
 func (c *Client) create(ctx context.Context, fields map[string]string, keyBits int, label func(string, []byte) []byte) (*Pending, error) {
@@ -193,36 +173,9 @@ func (p *Pending) Decrypt(ciphertext []byte) ([]byte, error) {
 	return plaintext, nil
 }
 
+// call sends one API call with its own timeout. Error answers come back as *httpapi.Error.
 func (c *Client) call(ctx context.Context, method, path string, body, out any, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	var reader io.Reader = http.NoBody
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		reader = bytes.NewReader(raw)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, c.base+path, reader)
-	if err != nil {
-		return err
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
-	res, err := c.http.Do(req)
-	if err != nil {
-		return fmt.Errorf("cannot reach the offchat server at %s: %w", c.base, err)
-	}
-	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode >= 300 {
-		e := &APIError{Status: res.StatusCode, Code: "http_error", Message: res.Status}
-		_ = json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(e)
-		return e
-	}
-	return json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(out)
+	return c.api.Do(ctx, method, path, body, out)
 }

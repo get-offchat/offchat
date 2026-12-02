@@ -17,6 +17,9 @@ One Go binary is both the CLI (`offchat ask|askpass|answer|run|list|setup`) and 
 | `internal/run/` | running the command: env/stdin delivery, signals, output masking |
 | `internal/client/` | client for a self-hosted server's requester API |
 | `internal/server/`, `internal/store/` | the self-hosted server (inbox + vault) and its storage |
+| `internal/httpapi/` | HTTP plumbing shared by every endpoint and client: security headers, JSON bodies, the error format |
+| `internal/fsutil/` | atomic 0600 writes for config, vault, tokens and pending files |
+| `internal/config/` | the settings file; `Effective()` applies `OFFCHAT_*` overrides once |
 | `web/` | the one approval page, embedded into the binary (`web/web.go`) |
 | `protocol/` | public protocol spec and test vectors (`vectors/`) |
 | `docs/` | design, threat model, guides |

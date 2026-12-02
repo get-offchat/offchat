@@ -64,7 +64,7 @@ func (a *softAuth) create(t *testing.T, challenge []byte, origin string) (*softC
 	if err != nil {
 		t.Fatal(err)
 	}
-	cred := &softCred{id: randomBytes(20), key: key}
+	cred := &softCred{id: protocol.RandomBytes(20), key: key}
 	pub, _ := key.PublicKey.Bytes() // 0x04 || X || Y
 	cose, _ := cbor.Marshal(map[int]any{1: 2, 3: -7, -1: 1, -2: pub[1:33], -3: pub[33:]})
 	rpHash := sha256.Sum256([]byte(a.rpID))
@@ -172,7 +172,7 @@ func (p *approver) signOp(op string, by *softCred, fields ...[]byte) map[string]
 }
 
 func wrappedFor() map[string]string { // the server checks only the shape
-	return map[string]string{"iv": protocol.B64(randomBytes(12)), "ct": protocol.B64(randomBytes(48))}
+	return map[string]string{"iv": protocol.B64(protocol.RandomBytes(12)), "ct": protocol.B64(protocol.RandomBytes(48))}
 }
 
 func (p *approver) setup(code string) (int, map[string]any) {
@@ -183,7 +183,7 @@ func (p *approver) setup(code string) (int, map[string]any) {
 	})
 	if st == http.StatusCreated {
 		p.creds = append(p.creds, cred)
-		p.master = randomBytes(32)
+		p.master = protocol.RandomBytes(32)
 	}
 	return st, body
 }
@@ -192,7 +192,7 @@ func (p *approver) putItem(name, site, account, secret string) (int, map[string]
 	nonce := p.nonce("put-item")
 	block, _ := aes.NewCipher(p.master)
 	gcm, _ := cipher.NewGCM(block)
-	iv := randomBytes(12)
+	iv := protocol.RandomBytes(12)
 	ct := gcm.Seal(nil, iv, []byte(secret), protocol.ItemAAD(name, site, account))
 	return p.call(http.MethodPost, "/api/items", map[string]any{
 		"nonce": protocol.B64(nonce), "name": name, "site": site, "account": account,

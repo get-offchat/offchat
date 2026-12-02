@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -14,7 +15,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/get-offchat/offchat/internal/ask"
 	"github.com/get-offchat/offchat/internal/config"
 	"github.com/get-offchat/offchat/internal/protocol"
 )
@@ -50,19 +50,19 @@ Where the question is answered comes from the settings file (askpass = "local", 
 }
 
 func runAskpass(cmd *cobra.Command, prompt string) error {
-	cfg, err := config.Load()
+	cfg, err := config.Effective()
 	if err != nil {
 		return exitf(ExitFailure, "%w", err)
 	}
 	w := where{timeout: 5 * time.Minute, keyBits: 3072, listen: "127.0.0.1:0"}
-	mode := firstNonEmpty(os.Getenv("OFFCHAT_ASKPASS"), cfg.Askpass, "local")
+	mode := cmp.Or(cfg.Askpass, "local")
 	switch kind, provider, _ := strings.Cut(mode, ":"); kind {
 	case "local":
 		w.local = true
 	case "tunnel":
-		w.tunnel = firstNonEmpty(provider, tunnelDefault)
+		w.tunnel = cmp.Or(provider, tunnelDefault)
 	case "server":
-		w.server = firstNonEmpty(provider, os.Getenv("OFFCHAT_SERVER"), cfg.Server)
+		w.server = cmp.Or(provider, cfg.Server)
 		if w.server == "" {
 			return exitf(ExitUsage, "askpass = \"server\" needs a server: run 'offchat setup' first")
 		}
@@ -71,7 +71,7 @@ func runAskpass(cmd *cobra.Command, prompt string) error {
 	}
 
 	parent, command := parentCommand(cmd.Context())
-	q := ask.Question{Name: parent, Prompt: cleanPrompt(prompt), Input: "text", Command: command}
+	q := protocol.Question{Name: parent, Prompt: cleanPrompt(prompt), Input: "text", Command: command}
 	answer, err := obtainAnswer(cmd.Context(), stderrOf(cmd), q, &w)
 	if err != nil {
 		return err
@@ -125,13 +125,4 @@ func cleanPrompt(prompt string) string {
 		return "Password:"
 	}
 	return clean
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

@@ -19,12 +19,3 @@ func lockFile(path string) (func(), error) {
 	}
 	return func() { _ = f.Close() }, nil // closing releases the lock
 }
-
-func syncDir(dir string) error {
-	d, err := os.Open(dir) //nolint:gosec // our own data directory
-	if err != nil {
-		return err
-	}
-	defer func() { _ = d.Close() }()
-	return d.Sync()
-}

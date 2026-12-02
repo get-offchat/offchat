@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/get-offchat/offchat/internal/client"
 	"github.com/get-offchat/offchat/internal/config"
+	"github.com/get-offchat/offchat/internal/httpapi"
 )
 
 const defaultServer = "http://127.0.0.1:8741"
@@ -23,12 +25,11 @@ const defaultServer = "http://127.0.0.1:8741"
 // serverSettings resolves the server and token: flag, then OFFCHAT_SERVER / OFFCHAT_TOKEN, then the
 // settings file, then the default.
 func serverSettings(flag string) (url, token string, err error) {
-	cfg, err := config.Load()
+	cfg, err := config.Effective()
 	if err != nil {
 		return "", "", err
 	}
-	return firstNonEmpty(flag, os.Getenv("OFFCHAT_SERVER"), cfg.Server, defaultServer),
-		firstNonEmpty(os.Getenv("OFFCHAT_TOKEN"), cfg.Token), nil
+	return cmp.Or(flag, cfg.Server, defaultServer), cfg.Token, nil
 }
 
 func newSetupCmd() *cobra.Command {
@@ -50,13 +51,13 @@ server's data directory (requester-token).`,
 			}
 			in := bufio.NewReader(os.Stdin)
 			interactive := term.IsTerminal(int(os.Stdin.Fd()))
-			url := firstNonEmpty(serverURL, os.Getenv("OFFCHAT_SERVER"))
+			url := cmp.Or(serverURL, os.Getenv("OFFCHAT_SERVER"))
 			if url == "" && interactive {
-				fmt.Fprintf(cmd.ErrOrStderr(), "Server URL [%s]: ", firstNonEmpty(cfg.Server, defaultServer))
+				fmt.Fprintf(cmd.ErrOrStderr(), "Server URL [%s]: ", cmp.Or(cfg.Server, defaultServer))
 				line, _ := in.ReadString('\n')
 				url = strings.TrimSpace(line)
 			}
-			url = firstNonEmpty(url, cfg.Server, defaultServer)
+			url = cmp.Or(url, cfg.Server, defaultServer)
 			token := os.Getenv("OFFCHAT_TOKEN")
 			switch {
 			case token != "":
@@ -77,7 +78,7 @@ server's data directory (requester-token).`,
 
 			stderr := stderrOf(cmd)
 			secrets, err := client.New(url, token).ListSecrets(cmd.Context())
-			var apiErr *client.APIError
+			var apiErr *httpapi.Error
 			switch {
 			case errors.As(err, &apiErr) && apiErr.Code == "vault_not_initialized":
 				say(stderr, "connected to %s; its vault is not set up yet (open the approval page to set it up)", url)
@@ -162,8 +163,8 @@ with a passkey, then run the command once with it ($OFFCHAT_SECRET, or its stand
 			if err != nil {
 				return err
 			}
-			if f.keyBits != 2048 && f.keyBits != 3072 && f.keyBits != 4096 {
-				return exitf(ExitUsage, "--key-bits must be 2048, 3072 or 4096")
+			if err := checkKeyBits(f.keyBits); err != nil {
+				return err
 			}
 			name := positional(cmd, args)[0]
 			secret, err := fromServer(cmd.Context(), stderrOf(cmd), f.serverURL, f.timeout, func(c *client.Client) (*client.Pending, error) {
@@ -178,7 +179,7 @@ with a passkey, then run the command once with it ($OFFCHAT_SECRET, or its stand
 	f.register(cmd)
 	cmd.Flags().StringVar(&f.serverURL, "server", "", "the server's requester URL [OFFCHAT_SERVER]")
 	cmd.Flags().DurationVar(&f.timeout, "timeout", 330*time.Second, "stop waiting for a decision after this long")
-	cmd.Flags().IntVar(&f.keyBits, "key-bits", 3072, "size of the one-time RSA key (2048, 3072 or 4096)")
+	keyBitsFlag(cmd.Flags(), &f.keyBits)
 	return cmd
 }
 
@@ -191,7 +192,7 @@ func fromServer(ctx context.Context, stderr interface{ Write([]byte) (int, error
 	}
 	p, err := create(client.New(url, token))
 	if err != nil {
-		var apiErr *client.APIError
+		var apiErr *httpapi.Error
 		if errors.As(err, &apiErr) && apiErr.Code == "command_not_allowed" {
 			return nil, exitf(ExitDenied, "refused by the vault's allowed-commands list, without asking: %s", apiErr.Message)
 		}

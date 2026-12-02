@@ -6,6 +6,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/get-offchat/offchat/internal/fsutil"
 	"github.com/get-offchat/offchat/internal/tunnel"
 )
 
@@ -71,6 +73,17 @@ func Load() (Config, error) {
 	return c, nil
 }
 
+// Effective is the settings file with the environment on top: OFFCHAT_SERVER, OFFCHAT_TOKEN,
+// OFFCHAT_TUNNEL and OFFCHAT_ASKPASS win over the file. Use Load to change and Save the file itself.
+func Effective() (Config, error) {
+	c, err := Load()
+	c.Server = cmp.Or(os.Getenv("OFFCHAT_SERVER"), c.Server)
+	c.Token = cmp.Or(os.Getenv("OFFCHAT_TOKEN"), c.Token)
+	c.Tunnel = cmp.Or(os.Getenv("OFFCHAT_TUNNEL"), c.Tunnel)
+	c.Askpass = cmp.Or(os.Getenv("OFFCHAT_ASKPASS"), c.Askpass)
+	return c, err
+}
+
 // Save writes c atomically with mode 0600 in a 0700 directory, and returns the path.
 func Save(c Config) (string, error) {
 	p, err := Path()
@@ -84,26 +97,14 @@ func Save(c Config) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(p), ".config-*.toml") // created 0600
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if _, err := tmp.Write(raw); err != nil {
-		_ = tmp.Close()
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-	return p, os.Rename(tmp.Name(), p)
+	return p, fsutil.WriteFileAtomic(p, raw)
 }
 
 // TunnelSpec resolves a provider name ("" means the configured default, then "cloudflare").
 // User-defined providers may override built-in names.
 func (c Config) TunnelSpec(name string) (tunnel.Spec, string, error) {
 	if name == "" {
-		name = firstNonEmpty(os.Getenv("OFFCHAT_TUNNEL"), c.Tunnel, "cloudflare")
+		name = cmp.Or(c.Tunnel, "cloudflare")
 	}
 	if s, ok := c.Tunnels[name]; ok {
 		return s, name, nil
@@ -126,13 +127,4 @@ func (c Config) tunnelNames() []string {
 	}
 	sort.Strings(names)
 	return names
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

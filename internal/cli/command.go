@@ -5,10 +5,12 @@ import (
 	"os"
 	"regexp"
 	"runtime"
-	"strings"
+
+	"github.com/spf13/pflag"
 
 	"github.com/spf13/cobra"
 
+	"github.com/get-offchat/offchat/internal/protocol"
 	"github.com/get-offchat/offchat/internal/run"
 )
 
@@ -61,7 +63,7 @@ func (d *deliveryFlags) commandLine(cmd *cobra.Command, args []string) (shown st
 		}
 		return d.shell, []string{"/bin/sh", "-c", d.shell}, nil
 	}
-	return shellJoin(after), after, nil
+	return protocol.ShellJoin(after), after, nil
 }
 
 // positional returns the arguments before "--".
@@ -83,17 +85,14 @@ func (d *deliveryFlags) options(argv []string, secret []byte) run.Options {
 	return run.Options{Argv: argv, Secret: secret, EnvVar: d.envVar, Stdin: d.stdin, Mask: mask}
 }
 
-var safeWordRE = regexp.MustCompile(`^[A-Za-z0-9@%+=:,./_-]+$`)
+// keyBitsFlag adds --key-bits, the size of a request's one-time RSA key.
+func keyBitsFlag(fl *pflag.FlagSet, dst *int) {
+	fl.IntVar(dst, "key-bits", 3072, "size of the one-time RSA key (2048, 3072 or 4096)")
+}
 
-// shellJoin quotes argv for a POSIX shell, like Python's shlex.join: the approver reads it as one line.
-func shellJoin(argv []string) string {
-	quoted := make([]string, len(argv))
-	for i, a := range argv {
-		if safeWordRE.MatchString(a) {
-			quoted[i] = a
-		} else {
-			quoted[i] = "'" + strings.ReplaceAll(a, "'", `'"'"'`) + "'"
-		}
+func checkKeyBits(bits int) error {
+	if bits != 2048 && bits != 3072 && bits != 4096 {
+		return exitf(ExitUsage, "--key-bits must be 2048, 3072 or 4096")
 	}
-	return strings.Join(quoted, " ")
+	return nil
 }

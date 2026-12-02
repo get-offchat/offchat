@@ -89,7 +89,7 @@ func (m *Masker) partialTail(data []byte) int {
 }
 
 // Pump copies r to a Masker over w until r ends, then flushes. If w fails (for example the reader of
-// pkv's own output went away), it stops reading so that the command gets EPIPE on its next write.
+// offchat's own output went away), it stops reading so that the command gets EPIPE on its next write.
 func Pump(w io.Writer, r io.ReadCloser, secret []byte) error {
 	defer func() { _ = r.Close() }()
 	m := NewMasker(w, secret)

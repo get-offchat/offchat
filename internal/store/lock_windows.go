@@ -22,6 +22,3 @@ func lockFile(path string) (func(), error) {
 	}
 	return func() { _ = windows.UnlockFileEx(h, 0, 1, 0, ol); _ = f.Close() }, nil
 }
-
-// Windows has no directory fsync; the rename is as durable as NTFS makes it.
-func syncDir(string) error { return nil }

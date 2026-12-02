@@ -9,6 +9,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 
+	"github.com/get-offchat/offchat/internal/httpapi"
 	offprotocol "github.com/get-offchat/offchat/internal/protocol"
 )
 
@@ -23,7 +24,7 @@ var credentialParams = []protocol.CredentialParameter{
 }
 
 func errWebAuthn(format string, args ...any) error {
-	return apiErr(http.StatusBadRequest, "invalid_webauthn", format, args...)
+	return httpapi.Errorf(http.StatusBadRequest, "invalid_webauthn", format, args...)
 }
 
 // verifyRegistration checks a newly created passkey against challenge and returns it, ready to store.
@@ -55,18 +56,17 @@ func formatAAGUID(b []byte) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-// verifyAssertion checks a signature over challenge by a passkey registered in doc (and in allowed, if
-// given). It returns the audit fields and the signer with its new counter; pass the signer to the vault
+// verifyAssertion checks a signature over challenge by a passkey registered in doc. It returns the audit fields and the signer with its new counter; pass the signer to the vault
 // change so the counter is stored in the same save.
-func verifyAssertion(doc *Document, assertion json.RawMessage, challenge []byte, rpID, origin string, allowed []string) (fields, *signer, error) {
+func verifyAssertion(doc *Document, assertion json.RawMessage, challenge []byte, rpID, origin string) (fields, *signer, error) {
 	parsed, err := protocol.ParseCredentialRequestResponseBytes(assertion)
 	if err != nil {
 		return nil, nil, errWebAuthn("malformed assertion: %v", err)
 	}
 	id := offprotocol.B64(parsed.RawID)
 	i := slices.IndexFunc(doc.Credentials, func(c Credential) bool { return c.ID == id })
-	if i < 0 || (allowed != nil && !slices.Contains(allowed, id)) {
-		return nil, nil, apiErr(http.StatusForbidden, "unknown_credential", "this passkey is not registered")
+	if i < 0 {
+		return nil, nil, httpapi.Errorf(http.StatusForbidden, "unknown_credential", "this passkey is not registered")
 	}
 	cred := doc.Credentials[i]
 	key, err := offprotocol.UnB64(cred.PublicKey)

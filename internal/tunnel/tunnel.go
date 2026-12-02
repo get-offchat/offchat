@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/get-offchat/offchat/internal/protocol"
 )
 
 // startTimeout bounds how long a provider may take to report its address.
@@ -27,6 +29,7 @@ const startTimeout = 60 * time.Second
 //	"regex:<expr>"  the first match of <expr> in the output of Start (for a process that keeps running)
 //	"cmd:<command>" the trimmed output of <command>, run after Start returned (for --bg style commands)
 //	"fixed:<url>"   always <url>
+//	"tailscale:"    https://<this machine's MagicDNS name>, from `tailscale status --json`
 //
 // The page is then at <address><path>/approve.
 type Spec struct {
@@ -46,13 +49,13 @@ var Builtin = map[string]Spec{
 	},
 	"tailscale": {
 		Start:   "tailscale serve --bg --https=443 --set-path={path} http://127.0.0.1:{port}",
-		URL:     "cmd:tailscale status --json",
+		URL:     "tailscale:",
 		Stop:    "tailscale serve --https=443 --set-path={path} off",
 		Mounted: true,
 	},
 	"tailscale-funnel": {
 		Start:   "tailscale funnel --bg --https=443 --set-path={path} http://127.0.0.1:{port}",
-		URL:     "cmd:tailscale status --json",
+		URL:     "tailscale:",
 		Stop:    "tailscale funnel --https=443 --set-path={path} off",
 		Mounted: true,
 	},
@@ -80,17 +83,20 @@ func Open(ctx context.Context, spec Spec, port int, path string) (*Tunnel, error
 	switch kind {
 	case "regex":
 		address, err = t.startAndWatch(ctx, startCtx, arg)
-	case "cmd", "fixed":
+	case "cmd", "fixed", "tailscale":
 		if out, runErr := shell(startCtx, t.expand(spec.Start)).CombinedOutput(); runErr != nil {
 			return nil, fmt.Errorf("tunnel start failed: %w: %s", runErr, lastLines(string(out)))
 		}
-		if kind == "fixed" {
+		switch kind {
+		case "fixed":
 			address = arg
-		} else {
-			address, err = addressFrom(startCtx, arg)
+		case "tailscale":
+			address, err = addressFrom(startCtx, "tailscale status --json", tailscaleAddress)
+		default:
+			address, err = addressFrom(startCtx, arg, urlAddress)
 		}
 	default:
-		return nil, fmt.Errorf("tunnel url must start with regex:, cmd: or fixed:, got %q", spec.URL)
+		return nil, fmt.Errorf("tunnel url must start with regex:, cmd:, fixed: or tailscale:, got %q", spec.URL)
 	}
 	if err != nil {
 		_ = t.Close(ctx)
@@ -126,15 +132,13 @@ func (t *Tunnel) startAndWatch(ctx, startCtx context.Context, expr string) (stri
 		sc := bufio.NewScanner(r)
 		for sc.Scan() {
 			line := sc.Text()
+			if m := re.FindString(line); m != "" {
+				found <- m
+				break
+			}
 			mu.Lock()
 			output.WriteString(line + "\n")
 			mu.Unlock()
-			if m := re.FindString(line); m != "" {
-				select {
-				case found <- m:
-				default:
-				}
-			}
 		}
 		_, _ = io.Copy(io.Discard, r) // keep draining so the provider never blocks on its output
 	}()
@@ -149,16 +153,17 @@ func (t *Tunnel) startAndWatch(ctx, startCtx context.Context, expr string) (stri
 	return "", fmt.Errorf("the tunnel did not report its address: %s", lastLines(output.String()))
 }
 
-// addressFrom runs command and takes its output as the address. For `tailscale status --json` it reads
-// the machine's DNS name.
-func addressFrom(ctx context.Context, command string) (string, error) {
+// addressFrom runs command and reads the address from its output with parse.
+func addressFrom(ctx context.Context, command string, parse func([]byte) (string, error)) (string, error) {
 	out, err := shell(ctx, command).Output()
 	if err != nil {
 		return "", fmt.Errorf("cannot get the tunnel address: %w", err)
 	}
-	if strings.HasPrefix(command, "tailscale status --json") {
-		return tailscaleAddress(out)
-	}
+	return parse(out)
+}
+
+// urlAddress takes the trimmed output as the address.
+func urlAddress(out []byte) (string, error) {
 	address := strings.TrimSpace(string(out))
 	if !strings.HasPrefix(address, "https://") && !strings.HasPrefix(address, "http://") {
 		return "", fmt.Errorf("the tunnel address is not a URL: %q", address)
@@ -185,7 +190,7 @@ func (t *Tunnel) Close(ctx context.Context) error {
 
 func (t *Tunnel) expand(template string) string {
 	for k, v := range t.vars {
-		template = strings.ReplaceAll(template, "{"+k+"}", quote(v))
+		template = strings.ReplaceAll(template, "{"+k+"}", protocol.ShellQuote(v))
 	}
 	return template
 }
@@ -195,15 +200,6 @@ func shell(ctx context.Context, command string) *exec.Cmd {
 		return exec.CommandContext(ctx, "cmd", "/c", command) //nolint:gosec // the user's own tunnel command
 	}
 	return exec.CommandContext(ctx, "/bin/sh", "-c", command) //nolint:gosec // the user's own tunnel command
-}
-
-var safeRE = regexp.MustCompile(`^[A-Za-z0-9@%+=:,./_-]+$`)
-
-func quote(s string) string {
-	if safeRE.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }
 
 func lastLines(s string) string {

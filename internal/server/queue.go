@@ -3,13 +3,13 @@ package server
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"net/http"
 	"sync"
 	"time"
 
+	"github.com/get-offchat/offchat/internal/httpapi"
 	"github.com/get-offchat/offchat/internal/protocol"
 )
 
@@ -73,18 +73,16 @@ func (r *request) approveChallenge(ciphertext []byte) []byte {
 
 // view is the request as the approval page sees it. now is the queue's clock, so expires_in agrees with
 // how the queue decides expiry, and pages never depend on the device's clock.
-func (r *request) view(now time.Time) map[string]any {
-	v := map[string]any{
-		"id": r.id, "kind": r.kind, "command": r.command, "pubkey": protocol.B64(r.pubkeyDER),
-		"created_at": isoTime(r.created), "expires_at": isoTime(r.expires),
-		"expires_in": max(0, int(r.expires.Sub(now).Round(time.Second).Seconds())),
-		"status":     r.visibleStatus(),
-	}
-	for k, val := range r.subject() {
-		v[k] = val
+func (r *request) view(now time.Time) protocol.RequestView {
+	v := protocol.RequestView{
+		ID: r.id, Kind: r.kind, Command: r.command, Pubkey: protocol.B64(r.pubkeyDER),
+		CreatedAt: protocol.ISOTime(r.created), ExpiresAt: protocol.ISOTime(r.expires),
+		ExpiresIn: protocol.ExpiresIn(r.expires, now), Status: r.visibleStatus(),
 	}
 	if r.kind == "ask" {
-		v["input"] = r.input
+		v.Name, v.Prompt, v.Input = r.name, r.prompt, r.input
+	} else {
+		v.Secret = r.name
 	}
 	return v
 }
@@ -121,7 +119,7 @@ func (q *queue) refresh(ctx context.Context, now time.Time) { // with mu held
 	}
 }
 
-func errNoRequest() error { return apiErr(http.StatusNotFound, "not_found", "no such request") }
+func errNoRequest() error { return httpapi.Errorf(http.StatusNotFound, "not_found", "no such request") }
 
 func (q *queue) lookup(ctx context.Context, id string) (*request, error) { // with mu held
 	q.refresh(ctx, q.now())
@@ -135,7 +133,7 @@ func (q *queue) lookup(ctx context.Context, id string) (*request, error) { // wi
 func (q *queue) pending(ctx context.Context, id string) (*request, error) { // with mu held
 	r, err := q.lookup(ctx, id)
 	if err == nil && r.status != "pending" {
-		err = apiErr(http.StatusConflict, "not_pending", "request is already %s", r.visibleStatus())
+		err = httpapi.Errorf(http.StatusConflict, "not_pending", "request is already %s", r.visibleStatus())
 	}
 	return r, err
 }
@@ -152,13 +150,13 @@ func (q *queue) create(ctx context.Context, r *request) error {
 		}
 	}
 	if n >= maxPending {
-		return apiErr(http.StatusTooManyRequests, "too_many_pending", "too many pending requests")
+		return httpapi.Errorf(http.StatusTooManyRequests, "too_many_pending", "too many pending requests")
 	}
-	r.id = protocol.B64(randomBytes(16))
+	r.id = protocol.B64(protocol.RandomBytes(16))
 	r.created, r.expires, r.status = now, now.Add(q.ttl), "pending"
 	// Audit first: if the record cannot be written, the request does not exist.
 	if err := q.audit.write(ctx, "request_created", merge(r.subject(), fields{
-		"id": r.id, "command": r.command, "pubkey_sha256": r.pubkeySHA256(), "expires_at": isoTime(r.expires),
+		"id": r.id, "command": r.command, "pubkey_sha256": r.pubkeySHA256(), "expires_at": protocol.ISOTime(r.expires),
 	})); err != nil {
 		return err
 	}
@@ -177,12 +175,12 @@ func (q *queue) get(ctx context.Context, id string) (request, error) {
 	return *r, nil
 }
 
-func (q *queue) views(ctx context.Context) []map[string]any {
+func (q *queue) views(ctx context.Context) []protocol.RequestView {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	now := q.now()
 	q.refresh(ctx, now)
-	out := []map[string]any{}
+	out := []protocol.RequestView{}
 	for _, r := range q.items {
 		if r.status == "pending" {
 			out = append(out, r.view(now))
@@ -191,7 +189,7 @@ func (q *queue) views(ctx context.Context) []map[string]any {
 	return out
 }
 
-func (q *queue) view(r request) map[string]any { return r.view(q.now()) }
+func (q *queue) view(r request) protocol.RequestView { return r.view(q.now()) }
 
 func (q *queue) approve(ctx context.Context, id string, ciphertext []byte, audit fields) error {
 	q.mu.Lock()
@@ -240,7 +238,7 @@ func (q *queue) take(ctx context.Context, id string, wait time.Duration) (map[st
 		switch r.status {
 		case "consumed":
 			q.mu.Unlock()
-			return nil, apiErr(http.StatusGone, "consumed", "the ciphertext was already delivered")
+			return nil, httpapi.Errorf(http.StatusGone, "consumed", "the ciphertext was already delivered")
 		case "approved":
 			r.status = "delivering"
 			ct := r.ciphertext
@@ -288,12 +286,6 @@ func (q *queue) settle(ctx context.Context, id string, delivered bool) {
 	q.notify()
 }
 
-func randomBytes(n int) []byte {
-	b := make([]byte, n)
-	_, _ = rand.Read(b) // crypto/rand.Read never fails on supported platforms
-	return b
-}
-
 // nonces are single-use, bound to an operation, and self-authenticating (random || expiry || HMAC), so
 // issuing them stores nothing and a flood of requests cannot evict one the approver is about to use.
 // Only consumed nonces are remembered, until they expire.
@@ -306,7 +298,7 @@ type nonces struct {
 }
 
 func newNonces(now func() time.Time) *nonces {
-	return &nonces{key: randomBytes(32), now: now, used: map[string]time.Time{}}
+	return &nonces{key: protocol.RandomBytes(32), now: now, used: map[string]time.Time{}}
 }
 
 func (n *nonces) mac(op string, body []byte) []byte {
@@ -318,7 +310,7 @@ func (n *nonces) mac(op string, body []byte) []byte {
 }
 
 func (n *nonces) issue(op string) []byte {
-	body := randomBytes(16)
+	body := protocol.RandomBytes(16)
 	body = binary.BigEndian.AppendUint64(body, uint64(n.now().Add(nonceTTL).Unix())) //nolint:gosec // a positive Unix time
 	return append(body, n.mac(op, body)...)
 }

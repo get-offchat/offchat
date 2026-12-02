@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"io/fs"
+	"maps"
 	"mime"
 	"net/http"
 	"path"
 	"slices"
 	"strings"
 
+	"github.com/get-offchat/offchat/internal/httpapi"
 	"github.com/get-offchat/offchat/internal/protocol"
 	"github.com/get-offchat/offchat/web"
 )
@@ -49,14 +51,14 @@ func (a *App) approverRoutes() []route {
 func (a *App) approverHandler() http.Handler {
 	routes := a.approverRoutes()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		securityHeaders(w.Header())
+		httpapi.SecurityHeaders(w.Header())
 		// CSRF defence in depth. The passkey signature is the real gate for changes.
 		if r.Method == http.MethodPost && r.Header.Get("Origin") != a.cfg.Origin {
-			writeError(w, apiErr(http.StatusForbidden, "bad_origin", "origin not allowed"))
+			httpapi.WriteError(w, httpapi.Errorf(http.StatusForbidden, "bad_origin", "origin not allowed"))
 			return
 		}
 		if err := dispatch(routes, w, r); err != nil {
-			writeError(w, err)
+			httpapi.WriteError(w, err)
 		}
 	})
 }
@@ -70,11 +72,11 @@ func (a *App) static(w http.ResponseWriter, _ *http.Request, params []string) er
 	case name == "approve":
 		name = "approve.html"
 	case strings.HasPrefix(name, "api/"), strings.HasPrefix(name, "test/"), strings.HasSuffix(name, ".go"):
-		return apiErr(http.StatusNotFound, "not_found", "not found")
+		return httpapi.Errorf(http.StatusNotFound, "not_found", "not found")
 	}
 	body, err := fs.ReadFile(web.FS, path.Clean(name))
 	if err != nil {
-		return apiErr(http.StatusNotFound, "not_found", "not found")
+		return httpapi.Errorf(http.StatusNotFound, "not_found", "not found")
 	}
 	w.Header().Set("Content-Type", mime.TypeByExtension(path.Ext(name)))
 	_, _ = w.Write(body) //nolint:gosec // G705: embedded static files, not request data
@@ -94,28 +96,28 @@ func (a *App) state(w http.ResponseWriter, r *http.Request, _ []string) error {
 		for _, c := range doc.Credentials {
 			creds = append(creds, map[string]any{"id": c.ID, "name": c.Name, "created_at": c.CreatedAt, "wrapped_master_key": c.WrappedMasterKey})
 		}
-		names := make([]string, 0, len(doc.Items))
-		for n := range doc.Items {
-			names = append(names, n)
-		}
-		slices.Sort(names)
-		for _, n := range names {
+		for _, n := range slices.Sorted(maps.Keys(doc.Items)) {
 			it := doc.Items[n]
 			items = append(items, map[string]string{"name": n, "site": it.Site, "account": it.Account, "updated_at": it.UpdatedAt})
 		}
 	}
-	pending := []map[string]any{}
-	for _, v := range a.queue.views(r.Context()) {
-		p := map[string]any{}
-		for _, k := range []string{"id", "kind", "secret", "name", "prompt", "command", "expires_at", "expires_in"} {
-			if val, ok := v[k]; ok {
-				p[k] = val
-			}
-		}
-		pending = append(pending, p)
+	// The list shows what each request is for; the page loads a request's key and status when opened.
+	type summary struct {
+		ID        string `json:"id"`
+		Kind      string `json:"kind"`
+		Secret    string `json:"secret,omitempty"`
+		Name      string `json:"name,omitempty"`
+		Prompt    string `json:"prompt,omitempty"`
+		Command   string `json:"command"`
+		ExpiresAt string `json:"expires_at"`
+		ExpiresIn int    `json:"expires_in"`
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"mode": "server", "initialized": doc != nil, "rp_id": a.cfg.RPID, "ask_signature": true,
+	pending := []summary{}
+	for _, v := range a.queue.views(r.Context()) { //nolint:gocritic // rangeValCopy: a short list, once per page load
+		pending = append(pending, summary{v.ID, v.Kind, v.Secret, v.Name, v.Prompt, v.Command, v.ExpiresAt, v.ExpiresIn})
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
+		"mode": "server", "initialized": doc != nil, "rp_id": a.cfg.RPID,
 		"credentials": creds, "items": items, "pending": pending, "policies": doc.policyList(),
 	})
 	return nil
@@ -128,19 +130,19 @@ func (a *App) nonce(w http.ResponseWriter, r *http.Request, _ []string) error {
 	}
 	op, err := body.str("op")
 	if err != nil || !slices.Contains(nonceOps, op) {
-		return apiErr(http.StatusBadRequest, "bad_request", "unknown op")
+		return httpapi.Errorf(http.StatusBadRequest, "bad_request", "unknown op")
 	}
 	doc, err := a.vault.snapshot(r.Context())
 	if err != nil {
 		return err
 	}
 	if op == "setup" && doc != nil {
-		return apiErr(http.StatusConflict, "already_initialized", "the vault already exists")
+		return httpapi.Errorf(http.StatusConflict, "already_initialized", "the vault already exists")
 	}
 	if op != "setup" && doc == nil {
 		return errNotInitialized()
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"nonce": protocol.B64(a.nonces.issue(op))})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]string{"nonce": protocol.B64(a.nonces.issue(op))})
 	return nil
 }
 
@@ -158,15 +160,13 @@ func (a *App) getRequest(w http.ResponseWriter, r *http.Request, params []string
 		return err
 	}
 	view := a.queue.view(req)
-	view["item"] = nil
 	if it, ok := doc.item(req.kind, req.name); ok {
-		view["item"] = map[string]string{"name": req.name, "site": it.Site, "account": it.Account, "iv": it.IV, "ct": it.CT}
+		view.Item = &protocol.ItemView{Name: req.name, Site: it.Site, Account: it.Account, IV: it.IV, CT: it.CT}
 	}
-	view["policy"] = nil
 	if p, ok := doc.policy(req.kind, req.name); ok {
-		view["policy"] = map[string]any{"mode": p.Mode, "commands": p.Commands}
+		view.Policy = &protocol.PolicyView{Mode: p.Mode, Commands: p.Commands}
 	}
-	writeJSON(w, http.StatusOK, view)
+	httpapi.WriteJSON(w, http.StatusOK, view)
 	return nil
 }
 
@@ -195,14 +195,14 @@ func (a *App) approve(w http.ResponseWriter, r *http.Request, params []string) e
 		return err
 	}
 	if req.status != "pending" { // cheap early exit before verifying a signature
-		return apiErr(http.StatusConflict, "not_pending", "request is already %s", req.visibleStatus())
+		return httpapi.Errorf(http.StatusConflict, "not_pending", "request is already %s", req.visibleStatus())
 	}
 	ciphertext, err := body.b64("ciphertext")
 	if err != nil {
 		return err
 	}
 	if len(ciphertext) != req.keyBytes {
-		return apiErr(http.StatusBadRequest, "bad_request", "ciphertext length does not match the requester key")
+		return httpapi.Errorf(http.StatusBadRequest, "bad_request", "ciphertext length does not match the requester key")
 	}
 	doc, err := a.vault.requireInitialized(ctx)
 	if err != nil {
@@ -220,7 +220,7 @@ func (a *App) approve(w http.ResponseWriter, r *http.Request, params []string) e
 			return err
 		}
 	}
-	audit, s, err := a.assert(doc, body, challenge, nil)
+	audit, s, err := a.assert(doc, body, challenge)
 	if err != nil {
 		return err
 	}
@@ -235,12 +235,12 @@ func (a *App) approve(w http.ResponseWriter, r *http.Request, params []string) e
 		// The approval stands even if the list cannot be saved. The counter is already stored.
 		if err := a.vault.setPolicy(ctx, req.kind, req.name, *allow, nil); err != nil {
 			a.cfg.Logger.Error("saving an allowed-commands list after an approval failed", "error", err)
-			result["policy_error"] = apiMessage(err)
+			result["policy_error"] = httpapi.Message(err)
 		} else {
 			a.audit.record(ctx, "policy_set", merge(audit, fields{"kind": req.kind, "name": req.name, "mode": allow.Mode, "commands": allow.Commands}))
 		}
 	}
-	writeJSON(w, http.StatusOK, result)
+	httpapi.WriteJSON(w, http.StatusOK, result)
 	return nil
 }
 
@@ -262,7 +262,7 @@ func (a *App) allowField(body object, req *request, approve []byte) (*Policy, []
 		return nil, nil, err
 	}
 	if !slices.Contains(commands, req.command) {
-		return nil, nil, apiErr(http.StatusBadRequest, "bad_request", "allow.commands must include the request's command")
+		return nil, nil, httpapi.Errorf(http.StatusBadRequest, "bad_request", "allow.commands must include the request's command")
 	}
 	nonce, err := a.consumeNonce(allow, "set-policy")
 	if err != nil {
@@ -280,13 +280,6 @@ func opFields(kind, name, mode string, commands []string) [][]byte {
 	return out
 }
 
-func apiMessage(err error) string {
-	if e, ok := err.(*APIError); ok { //nolint:errorlint // our own unwrapped errors
-		return e.Message
-	}
-	return "internal error"
-}
-
 func (a *App) deny(w http.ResponseWriter, r *http.Request, params []string) error {
 	// Denying needs no signature: the worst outcome is that a request is not used (docs/design.md).
 	id, err := requireRequestID(params[0])
@@ -299,7 +292,7 @@ func (a *App) deny(w http.ResponseWriter, r *http.Request, params []string) erro
 	if err := a.queue.deny(r.Context(), id); err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "denied"})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]string{"status": "denied"})
 	return nil
 }
 
@@ -314,7 +307,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request, _ []string) error {
 	if doc, err := a.vault.snapshot(ctx); err != nil {
 		return err
 	} else if doc != nil {
-		return apiErr(http.StatusConflict, "already_initialized", "the vault already exists")
+		return httpapi.Errorf(http.StatusConflict, "already_initialized", "the vault already exists")
 	}
 	nonce, err := a.consumeNonce(body, "setup")
 	if err != nil {
@@ -323,7 +316,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request, _ []string) error {
 	code, _ := body.str("setup_code")
 	if !a.vault.checkSetupCode(code) {
 		a.audit.record(ctx, "setup_rejected", fields{"reason": "bad_setup_code"})
-		return apiErr(http.StatusForbidden, "bad_setup_code", "wrong setup code")
+		return httpapi.Errorf(http.StatusForbidden, "bad_setup_code", "wrong setup code")
 	}
 	name, err := passkeyName(body)
 	if err != nil {
@@ -337,7 +330,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request, _ []string) error {
 		return err
 	}
 	a.audit.record(ctx, "vault_initialized", fields{"credential_id": cred.ID, "credential_name": name, "aaguid": cred.AAGUID})
-	writeJSON(w, http.StatusCreated, map[string]string{"status": "initialized", "credential_id": cred.ID})
+	httpapi.WriteJSON(w, http.StatusCreated, map[string]string{"status": "initialized", "credential_id": cred.ID})
 	return nil
 }
 
@@ -347,10 +340,10 @@ func passkeyName(body object) (string, error) {
 		return "", err
 	}
 	if err := protocol.ValidateMeta(name, "name"); err != nil {
-		return "", apiErr(http.StatusBadRequest, "bad_request", "%s", err)
+		return "", httpapi.Errorf(http.StatusBadRequest, "bad_request", "%s", err)
 	}
 	if strings.TrimSpace(name) == "" || len([]rune(name)) > maxLabel {
-		return "", apiErr(http.StatusBadRequest, "bad_request", "name must be 1-%d characters", maxLabel)
+		return "", httpapi.Errorf(http.StatusBadRequest, "bad_request", "name must be 1-%d characters", maxLabel)
 	}
 	return name, nil
 }
@@ -370,7 +363,7 @@ func (a *App) register(body object, nonce []byte, name string) (Credential, erro
 	if err != nil {
 		return Credential{}, err
 	}
-	cred.CreatedAt = isoTime(a.now())
+	cred.CreatedAt = protocol.ISOTime(a.now())
 	return cred, nil
 }
 
@@ -395,7 +388,7 @@ func (a *App) putItem(w http.ResponseWriter, r *http.Request, _ []string) error 
 			return err
 		}
 		if err := protocol.ValidateMeta(*f.dst, f.field); err != nil {
-			return apiErr(http.StatusBadRequest, "bad_request", "%s", err)
+			return httpapi.Errorf(http.StatusBadRequest, "bad_request", "%s", err)
 		}
 	}
 	iv, err := body.b64("iv")
@@ -407,17 +400,13 @@ func (a *App) putItem(w http.ResponseWriter, r *http.Request, _ []string) error 
 		return err
 	}
 	if len(iv) != 12 || len(ct) < minItemCT || len(ct) > maxItemCT {
-		return apiErr(http.StatusBadRequest, "bad_request", "iv must be 12 bytes and ct %d-%d bytes", minItemCT, maxItemCT)
+		return httpapi.Errorf(http.StatusBadRequest, "bad_request", "iv must be 12 bytes and ct %d-%d bytes", minItemCT, maxItemCT)
 	}
 	doc, err := a.vault.requireInitialized(ctx)
 	if err != nil {
 		return err
 	}
-	nonce, err := a.consumeNonce(body, "put-item")
-	if err != nil {
-		return err
-	}
-	audit, s, err := a.assert(doc, body, protocol.OpChallenge("put-item", nonce, []byte(name), []byte(site), []byte(account)), nil)
+	audit, s, err := a.authorize(doc, body, "put-item", []byte(name), []byte(site), []byte(account))
 	if err != nil {
 		return err
 	}
@@ -425,7 +414,7 @@ func (a *App) putItem(w http.ResponseWriter, r *http.Request, _ []string) error 
 		return err
 	}
 	a.audit.record(ctx, "item_put", merge(audit, fields{"name": name, "site": site, "account": account}))
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	return nil
 }
 
@@ -441,13 +430,9 @@ func (a *App) deleteItem(w http.ResponseWriter, r *http.Request, params []string
 		return err
 	}
 	if _, ok := doc.Items[name]; !ok {
-		return apiErr(http.StatusNotFound, "unknown_secret", "no such item")
+		return httpapi.Errorf(http.StatusNotFound, "unknown_secret", "no such item")
 	}
-	nonce, err := a.consumeNonce(body, "delete-item")
-	if err != nil {
-		return err
-	}
-	audit, s, err := a.assert(doc, body, protocol.OpChallenge("delete-item", nonce, []byte(name)), nil)
+	audit, s, err := a.authorize(doc, body, "delete-item", []byte(name))
 	if err != nil {
 		return err
 	}
@@ -455,7 +440,7 @@ func (a *App) deleteItem(w http.ResponseWriter, r *http.Request, params []string
 		return err
 	}
 	a.audit.record(ctx, "item_deleted", merge(audit, fields{"name": name}))
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	return nil
 }
 
@@ -477,15 +462,15 @@ func policySubject(body object) (string, string, error) {
 func policyCommands(body object) ([]string, error) {
 	var commands []string
 	if err := json.Unmarshal(body["commands"], &commands); err != nil || len(commands) < 1 || len(commands) > protocol.MaxPolicyCommands {
-		return nil, apiErr(http.StatusBadRequest, "bad_request", "commands must be a list of 1-%d commands", protocol.MaxPolicyCommands)
+		return nil, httpapi.Errorf(http.StatusBadRequest, "bad_request", "commands must be a list of 1-%d commands", protocol.MaxPolicyCommands)
 	}
 	seen := map[string]bool{}
 	for _, c := range commands {
 		if err := protocol.ValidateCommand(c); err != nil {
-			return nil, apiErr(http.StatusBadRequest, "invalid_command", "%s", err)
+			return nil, httpapi.Errorf(http.StatusBadRequest, "invalid_command", "%s", err)
 		}
 		if seen[c] {
-			return nil, apiErr(http.StatusBadRequest, "bad_request", "commands must not repeat")
+			return nil, httpapi.Errorf(http.StatusBadRequest, "bad_request", "commands must not repeat")
 		}
 		seen[c] = true
 	}
@@ -518,11 +503,7 @@ func (a *App) setPolicy(w http.ResponseWriter, r *http.Request, _ []string) erro
 	if err != nil {
 		return err
 	}
-	nonce, err := a.consumeNonce(body, "set-policy")
-	if err != nil {
-		return err
-	}
-	audit, s, err := a.assert(doc, body, protocol.OpChallenge("set-policy", nonce, opFields(kind, name, mode, commands)...), nil)
+	audit, s, err := a.authorize(doc, body, "set-policy", opFields(kind, name, mode, commands)...)
 	if err != nil {
 		return err
 	}
@@ -530,7 +511,7 @@ func (a *App) setPolicy(w http.ResponseWriter, r *http.Request, _ []string) erro
 		return err
 	}
 	a.audit.record(ctx, "policy_set", merge(audit, fields{"kind": kind, "name": name, "mode": mode, "commands": commands}))
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	return nil
 }
 
@@ -549,13 +530,9 @@ func (a *App) deletePolicy(w http.ResponseWriter, r *http.Request, _ []string) e
 		return err
 	}
 	if _, ok := doc.policy(kind, name); !ok { // before using up the nonce
-		return apiErr(http.StatusNotFound, "unknown_policy", "no such policy")
+		return httpapi.Errorf(http.StatusNotFound, "unknown_policy", "no such policy")
 	}
-	nonce, err := a.consumeNonce(body, "delete-policy")
-	if err != nil {
-		return err
-	}
-	audit, s, err := a.assert(doc, body, protocol.OpChallenge("delete-policy", nonce, []byte(kind), []byte(name)), nil)
+	audit, s, err := a.authorize(doc, body, "delete-policy", []byte(kind), []byte(name))
 	if err != nil {
 		return err
 	}
@@ -563,7 +540,7 @@ func (a *App) deletePolicy(w http.ResponseWriter, r *http.Request, _ []string) e
 		return err
 	}
 	a.audit.record(ctx, "policy_deleted", merge(audit, fields{"kind": kind, "name": name}))
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	return nil
 }
 
@@ -595,11 +572,8 @@ func (a *App) addCredential(w http.ResponseWriter, r *http.Request, _ []string) 
 	if err != nil {
 		return err
 	}
-	existing := make([]string, len(doc.Credentials))
-	for i, c := range doc.Credentials {
-		existing[i] = c.ID
-	}
-	audit, s, err := a.assert(doc, body, protocol.OpChallenge("add-credential", nonce, newID, []byte(name)), existing)
+	// Signed by a passkey already in the vault: the new one is not in doc yet.
+	audit, s, err := a.assert(doc, body, protocol.OpChallenge("add-credential", nonce, newID, []byte(name)))
 	if err != nil {
 		return err
 	}
@@ -607,7 +581,7 @@ func (a *App) addCredential(w http.ResponseWriter, r *http.Request, _ []string) 
 		return err
 	}
 	a.audit.record(ctx, "credential_added", merge(audit, fields{"new_credential_id": cred.ID, "new_credential_name": name, "aaguid": cred.AAGUID}))
-	writeJSON(w, http.StatusCreated, map[string]string{"status": "ok", "credential_id": cred.ID})
+	httpapi.WriteJSON(w, http.StatusCreated, map[string]string{"status": "ok", "credential_id": cred.ID})
 	return nil
 }
 
@@ -623,17 +597,13 @@ func (a *App) deleteCredential(w http.ResponseWriter, r *http.Request, params []
 		return err
 	}
 	if !slices.ContainsFunc(doc.Credentials, func(c Credential) bool { return c.ID == id }) {
-		return apiErr(http.StatusNotFound, "unknown_credential", "no such passkey")
+		return httpapi.Errorf(http.StatusNotFound, "unknown_credential", "no such passkey")
 	}
 	rawID, err := protocol.UnB64(id)
 	if err != nil {
-		return apiErr(http.StatusBadRequest, "bad_request", "id must be base64url")
+		return httpapi.Errorf(http.StatusBadRequest, "bad_request", "id must be base64url")
 	}
-	nonce, err := a.consumeNonce(body, "delete-credential")
-	if err != nil {
-		return err
-	}
-	audit, s, err := a.assert(doc, body, protocol.OpChallenge("delete-credential", nonce, rawID), nil)
+	audit, s, err := a.authorize(doc, body, "delete-credential", rawID)
 	if err != nil {
 		return err
 	}
@@ -641,7 +611,7 @@ func (a *App) deleteCredential(w http.ResponseWriter, r *http.Request, params []
 		return err
 	}
 	a.audit.record(ctx, "credential_deleted", merge(audit, fields{"deleted_credential_id": id}))
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	return nil
 }
 
@@ -653,16 +623,25 @@ func (a *App) consumeNonce(body object, op string) ([]byte, error) {
 		return nil, err
 	}
 	if !a.nonces.consume(nonce, op) {
-		return nil, apiErr(http.StatusBadRequest, "invalid_nonce", "nonce is unknown or expired; start again")
+		return nil, httpapi.Errorf(http.StatusBadRequest, "invalid_nonce", "nonce is unknown or expired; start again")
 	}
 	return nonce, nil
 }
 
-func (a *App) assert(doc *Document, body object, challenge []byte, allowed []string) (fields, *signer, error) {
+func (a *App) assert(doc *Document, body object, challenge []byte) (fields, *signer, error) {
 	if !body.has("assertion") {
 		return nil, nil, errWebAuthn("assertion must be an object")
 	}
-	return verifyAssertion(doc, body["assertion"], challenge, a.cfg.RPID, a.cfg.Origin, allowed)
+	return verifyAssertion(doc, body["assertion"], challenge, a.cfg.RPID, a.cfg.Origin)
+}
+
+// authorize uses up the body's nonce for op and checks a passkey's signature over op's challenge.
+func (a *App) authorize(doc *Document, body object, op string, parts ...[]byte) (fields, *signer, error) {
+	nonce, err := a.consumeNonce(body, op)
+	if err != nil {
+		return nil, nil, err
+	}
+	return a.assert(doc, body, protocol.OpChallenge(op, nonce, parts...))
 }
 
 // checkCommand refuses a command that a strict allowed-commands list leaves out, on either door. The
@@ -672,5 +651,5 @@ func (a *App) checkCommand(ctx context.Context, doc *Document, kind, name, comma
 		return nil
 	}
 	a.audit.record(ctx, "request_refused", merge(subjectFields(kind, name, ""), fields{"reason": "command_not_allowed", "command": command}))
-	return apiErr(http.StatusForbidden, "command_not_allowed", "the command is not on the allowed list for %s", name)
+	return httpapi.Errorf(http.StatusForbidden, "command_not_allowed", "the command is not on the allowed list for %s", name)
 }

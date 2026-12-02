@@ -19,7 +19,7 @@ import (
 	"github.com/get-offchat/offchat/internal/protocol"
 )
 
-var question = Question{Name: "otp", Prompt: "SMS code from the bank", Input: "digits", Command: "login --otp-stdin"}
+var question = protocol.Question{Name: "otp", Prompt: "SMS code from the bank", Input: "digits", Command: "login --otp-stdin"}
 
 func newServer(t *testing.T, ttl time.Duration) (*Server, *httptest.Server) {
 	t.Helper()
@@ -27,7 +27,7 @@ func newServer(t *testing.T, ttl time.Duration) (*Server, *httptest.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go s.expireAt(s.expires)
+	s.armExpiry()
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	return s, ts
@@ -90,7 +90,7 @@ func TestAnswer(t *testing.T) {
 		t.Fatalf("wrong token: %d", code)
 	}
 	code, state := call(t, "GET", ts.URL+"/api/state", s.Token(), nil)
-	if code != http.StatusOK || state["mode"] != "direct" || state["ask_signature"] != false {
+	if code != http.StatusOK || state["mode"] != "direct" {
 		t.Fatalf("state %d %v", code, state)
 	}
 	code, view := call(t, "GET", base, s.Token(), nil)
@@ -192,7 +192,7 @@ func must[T any](v T, err error) T {
 }
 
 func TestQuestionValidation(t *testing.T) {
-	for _, q := range []Question{
+	for _, q := range []protocol.Question{
 		{Name: "bad name", Prompt: "p", Input: "text", Command: "x"},
 		{Name: "n", Prompt: " ", Input: "text", Command: "x"},
 		{Name: "n", Prompt: "p", Input: "password", Command: "x"},

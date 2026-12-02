@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/get-offchat/offchat/internal/fsutil"
 )
 
 // Pending describes an open question so that `offchat answer` can find it. The file is readable only
@@ -56,7 +58,7 @@ func (s *Server) Publish(base string) (func(), error) {
 		return nil, err
 	}
 	path := filepath.Join(dir, s.id+".json")
-	if err := os.WriteFile(path, b, 0o600); err != nil {
+	if err := fsutil.WriteFileAtomic(path, b); err != nil {
 		return nil, err
 	}
 	return func() { _ = os.Remove(path) }, nil

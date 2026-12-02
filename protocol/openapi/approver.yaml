@@ -389,16 +389,15 @@ components:
         ct: { $ref: "#/components/schemas/Base64Url" }
     State:
       type: object
-      required: [mode, initialized, rp_id, ask_signature, credentials, items, pending, policies]
+      required: [mode, initialized, rp_id, credentials, items, pending, policies]
       properties:
         mode:
           enum: [server]
-          description: The answer page of `offchat ask` (no server) reports `direct` instead and has no vault.
+          description: >-
+            On a server every approval, answers included, is signed by a registered passkey. The answer
+            page of `offchat ask` (no server) reports `direct` instead: no vault, no passkey.
         initialized: { type: boolean }
         rp_id: { type: string }
-        ask_signature:
-          const: true
-          description: Answers to questions are always signed by a registered passkey.
         credentials:
           type: array
           items:

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -35,16 +36,16 @@ Every option can also come from the environment (in brackets), which suits conta
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg.RequesterAuth = !noToken && !strings.EqualFold(os.Getenv("OFFCHAT_REQUESTER_AUTH"), "off")
 			cfg.RequesterToken = os.Getenv("OFFCHAT_REQUESTER_TOKEN")
-			cfg.Storage = firstNonEmpty(cfg.Storage, os.Getenv("OFFCHAT_STORAGE"))
-			for _, h := range strings.Split(firstNonEmpty(hosts, os.Getenv("OFFCHAT_REQUESTER_HOSTS")), ",") {
+			cfg.Storage = cmp.Or(cfg.Storage, os.Getenv("OFFCHAT_STORAGE"))
+			for _, h := range strings.Split(cmp.Or(hosts, os.Getenv("OFFCHAT_REQUESTER_HOSTS")), ",") {
 				if h = strings.TrimSpace(h); h != "" {
 					cfg.RequesterHosts = append(cfg.RequesterHosts, h)
 				}
 			}
 			cfg.Dev = dev
 			if dev {
-				cfg.Origin = firstNonEmpty(cfg.Origin, "http://localhost:8740")
-				cfg.DataDir = firstNonEmpty(cfg.DataDir, "data")
+				cfg.Origin = cmp.Or(cfg.Origin, "http://localhost:8740")
+				cfg.DataDir = cmp.Or(cfg.DataDir, "data")
 			}
 			if cfg.Origin == "" || cfg.DataDir == "" {
 				return exitf(ExitUsage, "--origin and --data-dir are required (or --dev for local development)")
@@ -58,7 +59,7 @@ Every option can also come from the environment (in brackets), which suits conta
 	f.StringVar(&cfg.Storage, "storage", "", "file (default), postgresql://... or mongodb://... [OFFCHAT_STORAGE, preferred: keeps passwords out of ps]")
 	f.StringVar(&hosts, "requester-hosts", "", "host names besides loopback that offchat clients use, comma-separated [OFFCHAT_REQUESTER_HOSTS]")
 	f.BoolVar(&noToken, "no-requester-token", false, "let clients call without the requester token [OFFCHAT_REQUESTER_AUTH=off]")
-	f.StringVar(&cfg.Bind, "bind", firstNonEmpty(os.Getenv("OFFCHAT_BIND"), "127.0.0.1"), "address of both doors (0.0.0.0 only inside a container) [OFFCHAT_BIND]")
+	f.StringVar(&cfg.Bind, "bind", cmp.Or(os.Getenv("OFFCHAT_BIND"), "127.0.0.1"), "address of both doors (0.0.0.0 only inside a container) [OFFCHAT_BIND]")
 	f.IntVar(&cfg.ApproverPort, "approver-port", 8740, "port of the approver door (approval page)")
 	f.IntVar(&cfg.RequesterPort, "requester-port", 8741, "port of the requester door (offchat clients)")
 	f.BoolVar(&dev, "dev", false, "development: origin http://localhost:8740, data in ./data, print the setup code and token")

@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/get-offchat/offchat/internal/fsutil"
 )
 
 // fileVault keeps the revision inside vault.json. A save holds an exclusive lock on a sidecar file, so it
@@ -73,7 +75,7 @@ func (v *fileVault) Save(ctx context.Context, doc []byte, expected int64) (int64
 	if err != nil {
 		return 0, err
 	}
-	if err := WriteFileAtomic(v.path, append(body, '\n')); err != nil {
+	if err := fsutil.WriteFileAtomic(v.path, append(body, '\n')); err != nil {
 		return 0, err
 	}
 	return current + 1, nil
@@ -100,29 +102,3 @@ func (a *fileAudit) Append(_ context.Context, record []byte) error {
 }
 
 func (a *fileAudit) Close() error { return nil }
-
-// WriteFileAtomic writes data to path (mode 0600) through a temporary file, fsync and rename, then
-// fsyncs the directory, so a crash leaves either the old or the new file.
-func WriteFileAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp") // created 0600
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return err
-	}
-	return syncDir(dir)
-}

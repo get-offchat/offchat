@@ -34,7 +34,6 @@ func TestSaveLoadAndPermissions(t *testing.T) {
 }
 
 func TestTunnelSpec(t *testing.T) {
-	t.Setenv("OFFCHAT_TUNNEL", "")
 	c := Config{Tunnels: map[string]tunnel.Spec{"mine": {Start: "x", URL: "fixed:https://x"}}}
 	if _, name, err := c.TunnelSpec(""); err != nil || name != "cloudflare" {
 		t.Errorf("default: %q %v", name, err)
@@ -43,11 +42,23 @@ func TestTunnelSpec(t *testing.T) {
 	if s, name, err := c.TunnelSpec(""); err != nil || name != "tailscale" || !s.Mounted {
 		t.Errorf("configured default: %q %+v %v", name, s, err)
 	}
-	t.Setenv("OFFCHAT_TUNNEL", "mine")
-	if s, _, err := c.TunnelSpec(""); err != nil || s.Start != "x" {
-		t.Errorf("environment wins over the file: %+v %v", s, err)
+	if s, _, err := c.TunnelSpec("mine"); err != nil || s.Start != "x" {
+		t.Errorf("user-defined: %+v %v", s, err)
 	}
 	if _, _, err := c.TunnelSpec("nope"); err == nil {
 		t.Error("unknown names must fail")
+	}
+}
+
+func TestEffective(t *testing.T) {
+	t.Setenv("OFFCHAT_CONFIG", filepath.Join(t.TempDir(), "config.toml"))
+	if _, err := Save(Config{Server: "https://file.example", Tunnel: "tailscale"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OFFCHAT_SERVER", "https://env.example")
+	t.Setenv("OFFCHAT_TUNNEL", "")
+	c, err := Effective()
+	if err != nil || c.Server != "https://env.example" || c.Tunnel != "tailscale" {
+		t.Errorf("the environment wins only where it is set: %+v %v", c, err)
 	}
 }

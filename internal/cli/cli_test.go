@@ -6,21 +6,6 @@ import (
 	"testing"
 )
 
-func TestShellJoin(t *testing.T) {
-	for argv, want := range map[string]string{
-		"gh|auth|login":             "gh auth login",
-		"python3|-c|print('x')":     `python3 -c 'print('"'"'x'"'"')'`,
-		"a b|c":                     "'a b' c",
-		"echo|$HOME":                "echo '$HOME'",
-		"x|":                        "x ''",
-		"curl|-u|me:pw@example.com": "curl -u me:pw@example.com",
-	} {
-		if got := shellJoin(strings.Split(argv, "|")); got != want {
-			t.Errorf("shellJoin(%q) = %s, want %s", argv, got, want)
-		}
-	}
-}
-
 func TestCleanPrompt(t *testing.T) {
 	for in, want := range map[string]string{
 		"[sudo] password for me: ": "[sudo] password for me:",

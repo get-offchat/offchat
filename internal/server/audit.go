@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"log/slog"
 	"maps"
+	"net/http"
 	"time"
 
+	"github.com/get-offchat/offchat/internal/httpapi"
+	"github.com/get-offchat/offchat/internal/protocol"
 	"github.com/get-offchat/offchat/internal/store"
 )
 
@@ -24,14 +27,14 @@ type auditLog struct {
 }
 
 func (a *auditLog) write(ctx context.Context, event string, f fields) error {
-	rec := fields{"ts": isoTime(time.Now()), "event": event}
+	rec := fields{"ts": protocol.ISOTime(time.Now()), "event": event}
 	maps.Copy(rec, f)
 	raw, err := json.Marshal(rec)
 	if err != nil {
 		return err
 	}
 	if err := a.sink.Append(ctx, raw); err != nil {
-		return apiErr(503, "audit_unavailable", "the audit log cannot be written; nothing was changed")
+		return httpapi.Errorf(http.StatusServiceUnavailable, "audit_unavailable", "the audit log cannot be written; nothing was changed")
 	}
 	return nil
 }
@@ -41,8 +44,6 @@ func (a *auditLog) record(ctx context.Context, event string, f fields) {
 		a.log.Error("audit write failed", "event", event, "error", err)
 	}
 }
-
-func isoTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05Z") }
 
 func merge(a, b fields) fields {
 	out := fields{}

@@ -7,13 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
+	"github.com/get-offchat/offchat/internal/fsutil"
+	"github.com/get-offchat/offchat/internal/httpapi"
+	"github.com/get-offchat/offchat/internal/protocol"
 	"github.com/get-offchat/offchat/internal/store"
 )
 
@@ -71,7 +74,7 @@ type signer struct {
 }
 
 func errNotInitialized() error {
-	return apiErr(http.StatusConflict, "vault_not_initialized", "the vault has not been set up yet")
+	return httpapi.Errorf(http.StatusConflict, "vault_not_initialized", "the vault has not been set up yet")
 }
 
 // vault applies the rules on top of a store. Every change reads the latest document, applies the rule
@@ -147,7 +150,7 @@ func (v *vault) ensureSetupCode(ctx context.Context) (string, error) {
 		}
 		code = append(code, setupAlphabet[randIndex(len(setupAlphabet))])
 	}
-	return string(code), store.WriteFileAtomic(v.setupCodePath, append(code, '\n'))
+	return string(code), fsutil.WriteFileAtomic(v.setupCodePath, append(code, '\n'))
 }
 
 func randIndex(n int) int {
@@ -219,7 +222,7 @@ func (v *vault) mutate(ctx context.Context, change func(*Document) error, s *sig
 		}
 		return nil
 	}
-	return apiErr(http.StatusServiceUnavailable, "storage_conflict", "the vault is being changed concurrently; try again")
+	return httpapi.Errorf(http.StatusServiceUnavailable, "storage_conflict", "the vault is being changed concurrently; try again")
 }
 
 // applySigner checks and stores the signer's new counter; it reports whether the document changed.
@@ -229,11 +232,11 @@ func applySigner(doc *Document, s *signer) (bool, error) {
 	}
 	i := slices.IndexFunc(doc.Credentials, func(c Credential) bool { return c.ID == s.id })
 	if i < 0 {
-		return false, apiErr(http.StatusForbidden, "unknown_credential", "this passkey is not registered")
+		return false, httpapi.Errorf(http.StatusForbidden, "unknown_credential", "this passkey is not registered")
 	}
 	c := &doc.Credentials[i]
 	if (s.count != 0 || c.SignCount != 0) && s.count <= c.SignCount {
-		return false, apiErr(http.StatusBadRequest, "invalid_webauthn", "signature counter did not increase; possible cloned authenticator")
+		return false, httpapi.Errorf(http.StatusBadRequest, "invalid_webauthn", "signature counter did not increase; possible cloned authenticator")
 	}
 	changed := c.SignCount != s.count
 	c.SignCount = s.count
@@ -241,14 +244,14 @@ func applySigner(doc *Document, s *signer) (bool, error) {
 }
 
 func (v *vault) initialize(ctx context.Context, c Credential) error {
-	doc := Document{Format: vaultFormat, RPID: v.rpID, CreatedAt: isoTime(time.Now()),
+	doc := Document{Format: vaultFormat, RPID: v.rpID, CreatedAt: protocol.ISOTime(time.Now()),
 		Credentials: []Credential{c}, Items: map[string]Item{}}
 	raw, err := json.Marshal(doc)
 	if err != nil {
 		return err
 	}
 	if _, err := v.store.Save(ctx, raw, 0); errors.Is(err, store.ErrConflict) {
-		return apiErr(http.StatusConflict, "already_initialized", "the vault already exists")
+		return httpapi.Errorf(http.StatusConflict, "already_initialized", "the vault already exists")
 	} else if err != nil {
 		return err
 	}
@@ -261,7 +264,7 @@ func (v *vault) recordSignature(ctx context.Context, s *signer) error { return v
 func (v *vault) addCredential(ctx context.Context, c Credential, s *signer) error {
 	return v.mutate(ctx, func(d *Document) error {
 		if slices.ContainsFunc(d.Credentials, func(x Credential) bool { return x.ID == c.ID }) {
-			return apiErr(http.StatusConflict, "duplicate_credential", "this passkey is already registered")
+			return httpapi.Errorf(http.StatusConflict, "duplicate_credential", "this passkey is already registered")
 		}
 		d.Credentials = append(d.Credentials, c)
 		return nil
@@ -272,10 +275,10 @@ func (v *vault) deleteCredential(ctx context.Context, id string, s *signer) erro
 	return v.mutate(ctx, func(d *Document) error {
 		rest := slices.DeleteFunc(slices.Clone(d.Credentials), func(c Credential) bool { return c.ID == id })
 		if len(rest) == len(d.Credentials) {
-			return apiErr(http.StatusNotFound, "unknown_credential", "no such passkey")
+			return httpapi.Errorf(http.StatusNotFound, "unknown_credential", "no such passkey")
 		}
 		if len(rest) == 0 {
-			return apiErr(http.StatusConflict, "last_credential", "the last passkey cannot be deleted")
+			return httpapi.Errorf(http.StatusConflict, "last_credential", "the last passkey cannot be deleted")
 		}
 		d.Credentials = rest
 		return nil
@@ -284,7 +287,7 @@ func (v *vault) deleteCredential(ctx context.Context, id string, s *signer) erro
 
 func (v *vault) putItem(ctx context.Context, name string, it Item, s *signer) error {
 	return v.mutate(ctx, func(d *Document) error {
-		it.UpdatedAt = isoTime(time.Now())
+		it.UpdatedAt = protocol.ISOTime(time.Now())
 		d.Items[name] = it
 		return nil
 	}, s)
@@ -293,7 +296,7 @@ func (v *vault) putItem(ctx context.Context, name string, it Item, s *signer) er
 func (v *vault) deleteItem(ctx context.Context, name string, s *signer) error {
 	return v.mutate(ctx, func(d *Document) error {
 		if _, ok := d.Items[name]; !ok {
-			return apiErr(http.StatusNotFound, "unknown_secret", "no such item")
+			return httpapi.Errorf(http.StatusNotFound, "unknown_secret", "no such item")
 		}
 		delete(d.Items, name)
 		// A new item under the same name must not silently inherit the old list.
@@ -305,12 +308,12 @@ func (v *vault) deleteItem(ctx context.Context, name string, s *signer) error {
 func (v *vault) setPolicy(ctx context.Context, kind, name string, p Policy, s *signer) error {
 	return v.mutate(ctx, func(d *Document) error {
 		if _, ok := d.Items[name]; kind == "secret" && !ok {
-			return apiErr(http.StatusNotFound, "unknown_secret", "no such item")
+			return httpapi.Errorf(http.StatusNotFound, "unknown_secret", "no such item")
 		}
 		if d.Policies == nil {
 			d.Policies = map[string]Policy{}
 		}
-		p.UpdatedAt = isoTime(time.Now())
+		p.UpdatedAt = protocol.ISOTime(time.Now())
 		d.Policies[policyKey(kind, name)] = p
 		return nil
 	}, s)
@@ -319,7 +322,7 @@ func (v *vault) setPolicy(ctx context.Context, kind, name string, p Policy, s *s
 func (v *vault) deletePolicy(ctx context.Context, kind, name string, s *signer) error {
 	return v.mutate(ctx, func(d *Document) error {
 		if _, ok := d.Policies[policyKey(kind, name)]; !ok {
-			return apiErr(http.StatusNotFound, "unknown_policy", "no such policy")
+			return httpapi.Errorf(http.StatusNotFound, "unknown_policy", "no such policy")
 		}
 		delete(d.Policies, policyKey(kind, name))
 		return nil
@@ -350,12 +353,7 @@ func (d *Document) policyList() []map[string]any {
 	if d == nil {
 		return out
 	}
-	keys := make([]string, 0, len(d.Policies))
-	for k := range d.Policies {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(d.Policies)) {
 		kind, name, _ := strings.Cut(k, ":")
 		p := d.Policies[k]
 		out = append(out, map[string]any{"kind": kind, "name": name, "mode": p.Mode, "commands": p.Commands, "updated_at": p.UpdatedAt})
