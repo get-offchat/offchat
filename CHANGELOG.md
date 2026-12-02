@@ -12,8 +12,8 @@ All notable changes are recorded here. The format follows
 
 - Through a tunnel, the page showed an error (502) after the answer was sent: offchat closed the tunnel
   before the confirmation reached the phone. The answer itself was delivered.
-- A link through a new tunnel could show 530 or fail to resolve for up to a minute: offchat now shows
-  the link once the tunnel address answers.
+- A link through a new tunnel could fail to open for up to a minute while the tunnel's host name was
+  not yet in DNS: offchat now shows the link once the tunnel address answers.
 
 ## [0.1.0] - 2026-12-01
 
