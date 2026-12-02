@@ -1,5 +1,10 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/offchat-mark-light.svg">
+  <img src="docs/brand/offchat-mark.svg" alt="" width="72">
+</picture>
+
 # offchat
 
 **askpass for AI agents.** Give your agent a password, a card PIN or a code for one command:
